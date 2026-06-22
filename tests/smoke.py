@@ -90,7 +90,10 @@ def main() -> int:
 
         # --- language domain ---
         err, txt = c.tool("ik_overview", {})
-        check("ik_overview", not err and "sigil" in txt.lower())
+        low = txt.lower()
+        check("ik_overview", not err and "sigil" in low)
+        check("ik_overview lists gotchas", "no shift" in low and "wraps" in low
+              and "break" in low and "no top-level variables" in low)
         err, txt = c.tool("ik_vm_reference", {})
         check("ik_vm_reference", not err and len(txt) > 500)
         err, txt = c.tool("ik_compiler_reference", {})

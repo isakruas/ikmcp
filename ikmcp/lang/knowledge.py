@@ -117,6 +117,29 @@ Use `ik_intrinsics` for full signatures.
 - Numbers: decimal `123`, hex `0x1F`, fixed-point `1.5`.
 - Identifiers may contain `/` and `.` (so module paths like `std/gpio` lex as
   one identifier).
+
+## Gotchas — what is NOT in the language (verified against the compiler)
+These trip up code generation; they are checked against ik8b, and where a
+reference doc disagrees, trust this.
+- **No shift operators.** There is no `<<` or `>>` (the lexer has no shift
+  token; `$x >> 1` fails to parse). Use `* 2` / `/ 2` for power-of-two shifts,
+  or build masks arithmetically. Bitwise `& | ^ ~` DO exist. (Note: an example
+  in the `types` reference erroneously shows `>>`; it does not compile.)
+- **No `break` / `continue`.** `break` is not a keyword (it parses as an
+  undefined constant). Exit a loop with a state flag plus the loop forms
+  (`loop *`, `loop A..B -> $i`), restructure as a state machine, or `return`
+  from the function. Branching is `? cond { } : { }` and `switch`.
+- **Integer arithmetic WRAPS, it does not saturate.** Operations are fixed-width
+  modulo 2^n with no automatic promotion: `u8 + u8` stays `u8` (200 + 100 -> 44,
+  not 255). Use `u16`/`i16` explicitly when you need the range; truncate
+  deliberately with `& 0xFF` or `% N`.
+- **No top-level variables.** `ram mut` / `ram imut` declarations are statements
+  *inside a function*; they are rejected at top level. For state shared across
+  functions/ISRs, alias a fixed SRAM address with `const %NAME: u16 = <addr>`
+  (the idiom the IDE examples use), or pass pointers. Top level holds only
+  `target`, `import`, `const`, function, and `isr` declarations.
+- **Reads to the left of `->` are sources, not targets.** `$a -> $b` copies
+  `$a` into `$b`; the destination is always on the right.
 """
 
 SIGILS = {
