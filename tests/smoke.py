@@ -114,6 +114,10 @@ def main() -> int:
               and any(x["kind"] == "redundant-target" for x in d["diagnostics"]))
 
         # --- IDE domain ---
+        err, txt = c.tool("ide_overview", {})
+        low = txt.lower()
+        check("ide_overview lists gotchas", not err and "data-space addresses" in low
+              and "no pull-ups" in low and "reserved word" in low and "rhai, not ik" in low)
         err, txt = c.tool("ide_test_api", {})
         check("ide_test_api", not err and json.loads(txt).get("categories"))
         err, txt = c.tool("ide_device_api", {})

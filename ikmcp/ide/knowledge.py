@@ -69,12 +69,35 @@ Bus handlers run synchronously inside the driving instruction, so request/respon
 protocols (SPI/I2C/UART) are exact. Device-driven pin transitions with
 microsecond timing (single-wire sensor handshakes) cannot be modeled.
 
-## Gotcha: program startup zeroes SRAM before `@main`
-The compiled image begins with a runtime that clears the whole SRAM region
-(~4 instructions per byte). On a 2 KB part that is several thousand instructions
-BEFORE `@main` executes. So a test that asserts after `step(2000)` sees nothing
-yet — step generously (tens of thousands) or drive to a known point with
-`step_until_uart(...)` before observing.
+## Gotchas (verified against ikide)
+Tests and devices are written in **Rhai, not ik** — a different language
+(`let`, `for x in 0..n`, `#{ ... }` maps, `||` closures, `;` statements).
+
+Test bench (`tests/*.rhai`):
+- **`peek` / `pin` / `set_pin` / `clear_pin` / `poke` take DATA-space addresses,
+  not I/O addresses.** On the atmega328p: PINB=0x23, DDRB=0x24, PORTB=0x25,
+  PINC=0x26, PORTC=0x28 (the I/O address 0x05 is the CPU register R5, not PORTB).
+- **Program startup zeroes all SRAM before `@main`** (~4 instructions/byte;
+  thousands on a 2 KB part). Asserting after `step(2000)` sees nothing — step
+  generously (tens of thousands) or `step_until_uart(...)` first.
+- **The simulator models no pull-ups / electrical pin state.** An input pin
+  (PINx) reads what you write to it (default 0), NOT what the program's PORTx
+  pull-up implies. Present an idle (high) input with `set_pin(<PINx>, bit, true)`
+  and a press with `clear_pin(...)` — inject via the PIN register, not PORT/DDR.
+- **A test file with no `check()` is vacuously green** (zero checks, never
+  fails). Always assert something.
+- **Drain-on-read:** `spi_mosi()`, `twi_data()`, `uart_recv()` consume what they
+  return; `uart_text()` is the full accumulated output.
+
+Devices (`devices/*.rhai`):
+- **`default` is a reserved word** — the terminal default key must be quoted:
+  `pins: #{ cs: #{ "default": "PB2" } }` (or use the string shorthand
+  `cs: "PB2"`). Unquoted `default:` is a runtime error and the device won't load.
+- **Bus handlers** (`spi_transfer`, `i2c_*`, `uart_tx`) run synchronously inside
+  the driving instruction, so request/response protocols are exact; device-driven
+  outputs (`this.drive`, `uart_poll`, `tick`) are serviced once per frame, so
+  microsecond device-driven pin timing (single-wire sensors) cannot be modeled.
+- A handler runtime error aborts just that call (logged), not the whole simulation.
 
 ## Typical flow for an agent building an application
 1. Write the ik program; verify with `ik_compile` / `ik_simulate`.
