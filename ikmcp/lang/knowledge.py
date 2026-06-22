@@ -118,28 +118,39 @@ Use `ik_intrinsics` for full signatures.
 - Identifiers may contain `/` and `.` (so module paths like `std/gpio` lex as
   one identifier).
 
-## Gotchas — what is NOT in the language (verified against the compiler)
-These trip up code generation; they are checked against ik8b, and where a
-reference doc disagrees, trust this.
-- **No shift operators.** There is no `<<` or `>>` (the lexer has no shift
-  token; `$x >> 1` fails to parse). Use `* 2` / `/ 2` for power-of-two shifts,
-  or build masks arithmetically. Bitwise `& | ^ ~` DO exist. (Note: an example
-  in the `types` reference erroneously shows `>>`; it does not compile.)
-- **No `break` / `continue`.** `break` is not a keyword (it parses as an
-  undefined constant). Exit a loop with a state flag plus the loop forms
-  (`loop *`, `loop A..B -> $i`), restructure as a state machine, or `return`
-  from the function. Branching is `? cond { } : { }` and `switch`.
-- **Integer arithmetic WRAPS, it does not saturate.** Operations are fixed-width
-  modulo 2^n with no automatic promotion: `u8 + u8` stays `u8` (200 + 100 -> 44,
-  not 255). Use `u16`/`i16` explicitly when you need the range; truncate
-  deliberately with `& 0xFF` or `% N`.
-- **No top-level variables.** `ram mut` / `ram imut` declarations are statements
-  *inside a function*; they are rejected at top level. For state shared across
-  functions/ISRs, alias a fixed SRAM address with `const %NAME: u16 = <addr>`
-  (the idiom the IDE examples use), or pass pointers. Top level holds only
-  `target`, `import`, `const`, function, and `isr` declarations.
-- **Reads to the left of `->` are sources, not targets.** `$a -> $b` copies
-  `$a` into `$b`; the destination is always on the right.
+## Gotchas — verified against the compiler (trust this over the reference docs)
+Operators
+- **No shift operators.** No `<<` or `>>` (`$x >> 1` fails to parse). Use `* 2`
+  / `/ 2` for power-of-two shifts. Bitwise `& | ^ ~` DO exist. (An example in the
+  `types` reference erroneously shows `>>`; it does not compile.)
+- **No `++` / `--`.** The only compound stores are `->+ ->- ->& ->| ->^`. There
+  is NO `->*`, `->/`, or `->%`. Danger: `2 ->* $x` does NOT multiply-assign — it
+  silently parses as `2 -> *$x` (store through a pointer). Write `$x * 2 -> $x`.
+
+Numbers & types
+- **Integer arithmetic WRAPS (mod 2^n), it does not saturate**, with no
+  automatic promotion: `u8 + u8` stays `u8` (200 + 100 -> 44, not 255). Use
+  `u16` / `i16` when you need the range; truncate deliberately with `& 0xFF`.
+- **Mixed-width assignment truncates silently** (assigning a `u16` to a `u8`
+  keeps the low byte, no error). Be explicit about widths.
+- **No floating point.** `f32` / `float` do not exist. `r8` / `r16` are
+  fixed-point reals (a literal like `1.5` lowers to fixed-point).
+- **Number literals are decimal or `0x` hex only** — there is no `0b` binary.
+
+Control flow
+- **No `if` / `while` / `for` / `break` / `continue` keywords.** Branch with
+  `? cond { } : { }` and `switch`; loop with `loop *` and `loop A..B -> $i`.
+  Leave a loop early via a state flag or `return` (there is no break).
+- **`loop A..B -> $i` is half-open and ascending.** It runs `A..B-1` (so
+  `loop 0..N` iterates N times), and a descending range (A > B) runs ZERO times.
+
+Declarations
+- **No top-level variables.** `ram mut` / `ram imut` are statements *inside a
+  function*; they are rejected at top level. Share state across functions/ISRs
+  by aliasing a fixed SRAM address with `const %NAME: u16 = <addr>` (the idiom
+  the IDE examples use), or pass pointers. Top level holds only `target`,
+  `import`, `const`, function, and `isr` declarations.
+- **Assignment source is on the LEFT.** `$a -> $b` copies `$a` into `$b`.
 """
 
 SIGILS = {
