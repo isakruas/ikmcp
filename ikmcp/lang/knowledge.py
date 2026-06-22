@@ -136,6 +136,10 @@ Numbers & types
 - **No floating point.** `f32` / `float` do not exist. `r8` / `r16` are
   fixed-point reals (a literal like `1.5` lowers to fixed-point).
 - **Number literals are decimal or `0x` hex only** — there is no `0b` binary.
+- **Division/modulo by zero is silent and defined, not a fault.** `x / 0` yields
+  all-ones (`0xFF` / `0xFFFF`) and `x % 0` yields `x`; nothing traps or hangs, so
+  a divide-by-zero bug passes unnoticed. Integer division truncates toward zero
+  (`-7 / 2 == -3`).
 
 Control flow
 - **No `if` / `while` / `for` / `break` / `continue` keywords.** Branch with
@@ -143,6 +147,8 @@ Control flow
   Leave a loop early via a state flag or `return` (there is no break).
 - **`loop A..B -> $i` is half-open and ascending.** It runs `A..B-1` (so
   `loop 0..N` iterates N times), and a descending range (A > B) runs ZERO times.
+- **`switch` cases do NOT fall through.** Each `value -> { ... }` branch is
+  isolated; `*` is the default. There is no fallthrough and no `break` needed.
 
 Declarations
 - **No top-level variables.** `ram mut` / `ram imut` are statements *inside a
