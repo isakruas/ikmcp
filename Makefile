@@ -1,0 +1,41 @@
+# ikmcp — Makefile
+#
+# The MCP server itself needs no build (stdlib-only Python). These targets
+# manage the vendored ikide toolchain submodule (which carries ik8b + ik8bvm)
+# and run a smoke test.
+
+IKIDE := tools/ikide
+IK8B  := tools/ikide/tools/ik8b
+
+.PHONY: all deps build test run clean help
+
+all: help
+
+# Initialise / update the vendored ikide (+ nested ik8b + ik8bvm) submodules.
+deps:
+	git submodule update --init --recursive
+
+# Build the ik8b compiler CLI and the ikide binary (test runner), via Docker.
+# Run `make deps` first on a fresh checkout.
+build: deps
+	$(MAKE) -C $(IK8B) build
+	$(MAKE) -C $(IKIDE) build
+
+# Smoke-test end to end: protocol + language tools + IDE tools + live runner.
+test:
+	python3 tests/smoke.py
+
+# Start the server on stdio (normally a client spawns it).
+run:
+	python3 server.py
+
+clean:
+	rm -rf ikmcp/__pycache__ ikmcp/*/__pycache__ $(IK8B)/ikmcp_* /tmp/ikmcp_ws_*
+
+help:
+	@echo "ikmcp targets:"
+	@echo "  make deps   - init/update the ikide submodule (sources: ik8b + ik8bvm too)"
+	@echo "  make build  - build ik8b CLI + ikide binary (Docker)"
+	@echo "  make test   - run the end-to-end smoke test"
+	@echo "  make run    - start the MCP server on stdio"
+	@echo "  make clean  - remove caches and scratch dirs"

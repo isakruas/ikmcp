@@ -1,0 +1,63 @@
+{
+  "overview": "A virtual device is a Rhai script: drop a .rhai file in a devices/ folder next to your project (or use New device script), press the reload button, and it appears in the breadboard catalog with no recompile. You model the part you don't have on your bench, debug your program against the virtual one, then flash the same program to the real board.",
+  "meta_fields": [
+    {"field": "name", "type": "string", "required": false, "summary": "Shown in the catalog and on the device card. Defaults to \"device\" if omitted."},
+    {"field": "bus", "type": "string", "required": false, "values": ["none", "uart", "spi", "i2c"], "summary": "Which serial bus the device speaks. Defaults to \"none\" (pure GPIO). Aliases accepted by the runtime: \"gpio\" => none, \"twi\" => i2c (source-only)."},
+    {"field": "address", "type": "int", "required": false, "summary": "I2C only: the 7-bit address the device ACKs. Parsed as a u8; only meaningful when bus is i2c (the bus router matches incoming addresses against it)."},
+    {"field": "pins", "type": "map", "required": false, "summary": "Terminals the user wires to MCU pins on the device card. Each key is a terminal name; its value is either a map (with mode/idle/default) or a string shorthand (a watch pin with that default wiring)."},
+    {"field": "view", "type": "array", "required": false, "summary": "The visual interface, auto-rendered on the device card. An ordered array of view-element maps, each with a kind and a binding (pin:/pins:/id:)."},
+    {"field": "display", "type": "map", "required": false, "summary": "Optional framebuffer: #{ w, h }. Creates this.fb (RGB), rendered as a panel at the top of the Board tab. w defaults to 128, h to 128 if a key is missing."}
+  ],
+  "pin_modes": [
+    {"mode": "watch", "summary": "Default mode. The device observes an MCU output pin; the script is notified of edges via pin_set(name, level) on every watched PORT register write (synchronous)."},
+    {"mode": "drive", "summary": "The device drives an MCU input pin (e.g. a button pulling it low). Declared as #{ mode: \"drive\", idle: 1 }; `idle` is the released level (default 1). Drive from script code by setting this.drive = #{ name: level }."},
+    {"mode": "adc", "summary": "The terminal selects an ADC channel (e.g. a potentiometer wiper). Declared as #{ mode: \"adc\" }; pair it with a slider view element. No edge callbacks."},
+    {"mode": "default/shorthand", "summary": "A string value (dc: \"PB1\") or a map key \"default\": \"PB1\" pre-wires the terminal to a suggested MCU pin; the user can rewire it on the card. String shorthand also implies watch mode. Note `default` is a reserved word, so it must be quoted as a string key."}
+  ],
+  "view_kinds": [
+    {"kind": "led", "shows": "One light (color: 0xRRGGBB, default 0xFF5252)", "binds_to": "1 pin, or id (lit when 1)"},
+    {"kind": "rgbled", "shows": "A mixed color from three channels", "binds_to": "pins: [r, g, b] (alias rgb_led)"},
+    {"kind": "ledbar", "shows": "A row of lights (color: 0xRRGGBB)", "binds_to": "pins: [...], or id + bits (bit n of the value lights light n; bits defaults to 8) (alias led_bar)"},
+    {"kind": "sevenseg", "shows": "A 7-segment digit plus decimal point", "binds_to": "pins: [a, b, c, d, e, f, g, dp], or id (bit-mapped) (aliases seven_seg, 7seg)"},
+    {"kind": "button", "shows": "A momentary push button (optional label)", "binds_to": "1 drive pin with press: level (default 0), or id (1 held / 0 released)"},
+    {"kind": "slider", "shows": "A value input (min:/max:, defaults 0/1023)", "binds_to": "1 adc pin, or id"},
+    {"kind": "text", "shows": "A string from the script", "binds_to": "id only"}
+  ],
+  "view_fields": [
+    {"field": "kind", "summary": "Required: led | rgbled | ledbar | sevenseg | button | slider | text."},
+    {"field": "pin", "summary": "A single terminal name this element binds to."},
+    {"field": "pins", "summary": "An ordered array of terminal names (rgbled, ledbar, sevenseg)."},
+    {"field": "id", "summary": "A state key in `this` that the script updates; the element renders straight from that value. id-bound button/slider UI events also reach on_view(id, value) and are stored in this[id]."},
+    {"field": "color", "summary": "0xRRGGBB tint for led/ledbar (default 0xFF5252)."},
+    {"field": "press", "summary": "button: the level driven while pressed (default 0)."},
+    {"field": "min", "summary": "slider: minimum value (default 0)."},
+    {"field": "max", "summary": "slider: maximum value (default 1023)."},
+    {"field": "bits", "summary": "ledbar: number of lights when id-bound (default 8); light n shows bit n of the value."},
+    {"field": "label", "summary": "Optional caption shown on the element (e.g. a button)."}
+  ],
+  "handlers": [
+    {"signature": "fn meta() -> map", "when": "called once to read the device interface (name/bus/address/pins/view/display)", "returns": "the meta map", "optional": false},
+    {"signature": "fn init() -> map", "when": "called once when the instance is created", "returns": "the initial state map bound as `this` (empty map if absent)", "optional": true},
+    {"signature": "fn pin_set(name: string, level: int)", "when": "a watched pin changed (delivered on every PORT write, synchronously, only on an actual edge)", "returns": "—", "optional": true},
+    {"signature": "fn on_view(id: string, value: float)", "when": "an id-bound button/slider UI element changed (value also stored in this[id] before the call)", "returns": "—", "optional": true},
+    {"signature": "fn spi_transfer(mosi: int) -> int", "when": "a full-duplex SPI byte was clocked while this device is the SPI responder", "returns": "the MISO byte (truncated to u8; default 0xFF if no return / error)", "optional": true},
+    {"signature": "fn i2c_start()", "when": "an I2C START or repeated START on the bus (fans out to all i2c devices)", "returns": "—", "optional": true},
+    {"signature": "fn i2c_address(addr: int, read: bool) -> bool", "when": "the master addressed this device's matching address (read = true for a read transaction)", "returns": "true to ACK, false to NACK (default false). Only the device whose meta address matches is asked.", "optional": true},
+    {"signature": "fn i2c_write(byte: int) -> bool", "when": "the master wrote a byte to the addressed device", "returns": "true to ACK, false to NACK (default true)", "optional": true},
+    {"signature": "fn i2c_read(last: bool) -> int", "when": "the master reads a byte; last = true on the final (NACK) byte", "returns": "the byte to return (truncated to u8; default 0xFF)", "optional": true},
+    {"signature": "fn i2c_stop()", "when": "an I2C STOP, delivered to the currently active addressed device", "returns": "—", "optional": true},
+    {"signature": "fn uart_tx(byte: int)", "when": "the MCU transmitted a UART byte (fans out to all uart devices)", "returns": "—", "optional": true},
+    {"signature": "fn uart_poll() -> int | ()", "when": "polled once per engine frame for a byte to send to the MCU's receiver", "returns": "the byte to send (truncated to u8), or () for none", "optional": true},
+    {"signature": "fn tick(cycles: int)", "when": "simulated time advanced; called once per engine frame with the cycles elapsed", "returns": "—", "optional": true}
+  ],
+  "display": {
+    "declare": "display: #{ w, h }",
+    "framebuffer": ["this.fb.px(x, y, 0xRRGGBB)", "this.fb.fill(0xRRGGBB)"],
+    "summary": "Declaring display gives the instance a this.fb handle (Rhai type Display). px sets one pixel (out-of-range coordinates are ignored; color masked to 0x00RRGGBB); fill clears the whole buffer to a color. The panel renders at the top of the Board tab while the simulation runs and only re-uploads when pixels change."
+  },
+  "helpers": [
+    {"signature": "chr(code: int) -> string", "summary": "One-character string from an ASCII/Unicode code (clamped to 0x20..0x10FFFF, falling back to a space), for building text views."}
+  ],
+  "state": "State persists in `this` (a Rhai map) between calls; init() returns the initial map (an empty map if init() is absent). When a display is declared, this.fb is injected into the state automatically. id-bound view values are read back from `this` each frame, and id-bound UI events are written into this[id] before on_view fires.",
+  "execution_model": "Bus handlers (spi_transfer, i2c_start/address/write/read/stop, uart_tx) run synchronously inside the instruction that drives the bus, so request/response protocols are exact; watched pins are delivered via pin_set on every PORT register write, also synchronously, which makes command/data and chip-select decoding exact too. Device-driven outputs (this.drive, uart_poll, tick) are serviced once per engine frame (~60 Hz), so protocols where the device must produce microsecond-precise pin transitions (single-wire sensor handshakes, ultrasonic echo pulses) cannot be modeled; bus-based parts are unaffected. Scripts run under an operation cap (2,000,000 operations, expr depth 128): a runaway loop aborts just that call (logged to the terminal as [device NAME] handler(): ...) instead of freezing the simulation, and any runtime error likewise aborts only that one call."
+}

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ikmcp"
+version = "0.1.0"
+description = "Model Context Protocol server: expert knowledge and a live build/simulate loop for the ik language (ik8b/ik8bvm AVR toolchain)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Isak Ruas", email = "isakruas@gmail.com" }]
+# Intentionally zero runtime dependencies: the MCP protocol layer is stdlib-only
+# so the server runs from a plain checkout with no install step.
+dependencies = []
+
+[project.scripts]
+ikmcp = "ikmcp.__main__:main"
+
+[tool.setuptools]
+packages = ["ikmcp", "ikmcp.lang", "ikmcp.ide"]

@@ -1,0 +1,1156 @@
+{
+  "modules": [
+    {
+      "name": "std/bits",
+      "title": "Bit manipulation",
+      "summary": "Bit-level utilities (rotations, population count, parity, bit reversal) in 8- and 16-bit widths.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@rotl8($val: u8, $n: u8) -> u8",
+          "summary": "Rotate the 8-bit value $val left by $n bit positions.",
+          "internal": false
+        },
+        {
+          "signature": "@rotr8($val: u8, $n: u8) -> u8",
+          "summary": "Rotate the 8-bit value $val right by $n bit positions.",
+          "internal": false
+        },
+        {
+          "signature": "@rotl16($val: u16, $n: u8) -> u16",
+          "summary": "Rotate the 16-bit value $val left by $n bit positions.",
+          "internal": false
+        },
+        {
+          "signature": "@rotr16($val: u16, $n: u8) -> u16",
+          "summary": "Rotate the 16-bit value $val right by $n bit positions.",
+          "internal": false
+        },
+        {
+          "signature": "@popcount8($val: u8) -> u8",
+          "summary": "Return the number of set bits (1s) in the 8-bit value $val.",
+          "internal": false
+        },
+        {
+          "signature": "@popcount16($val: u16) -> u8",
+          "summary": "Return the number of set bits in the 16-bit value $val.",
+          "internal": false
+        },
+        {
+          "signature": "@parity8($val: u8) -> u8",
+          "summary": "Return the parity of $val: 1 for an odd number of set bits, 0 if even.",
+          "internal": false
+        },
+        {
+          "signature": "@reverse8($val: u8) -> u8",
+          "summary": "Return $val with its 8 bits in reverse order.",
+          "internal": false
+        },
+        {
+          "signature": "@reverse16($val: u16) -> u16",
+          "summary": "Return $val with its 16 bits in reverse order.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/gpio",
+      "title": "Digital I/O pins",
+      "summary": "Per-port digital pin control: configure direction, read, write, and toggle pins.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@pin_mode_b($pin: u8, $mode: u8)",
+          "summary": "Configure the direction of pin $pin (0-7): $mode 1 for output, 0 for input.",
+          "internal": false
+        },
+        {
+          "signature": "@digital_write_b($pin: u8, $val: u8)",
+          "summary": "Drive pin $pin (0-7) to $val: 1 high, 0 low (writing 1 to an input enables the pull-up).",
+          "internal": false
+        },
+        {
+          "signature": "@digital_read_b($pin: u8) -> u8",
+          "summary": "Read pin $pin (0-7) and return 1 if high or 0 if low.",
+          "internal": false
+        },
+        {
+          "signature": "@toggle_b($pin: u8)",
+          "summary": "Flip the output state of pin $pin (0-7).",
+          "internal": false
+        }
+      ],
+      "notes": "The same four operations (pin_mode_X, digital_write_X, digital_read_X, toggle_X) exist once per port letter X in a..h, j..m, q, r (the full AVR port set); only the canonical port-b variants are listed. Only ports the selected target physically has are usable. There is also an internal @_gpio_mask($pin: u8) -> u8 helper."
+    },
+    {
+      "name": "std/adc",
+      "title": "Analog-to-digital",
+      "summary": "Configures the on-chip ADC and performs blocking single conversions on a selected channel.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@adc_init()",
+          "summary": "Initialise and enable the ADC for single conversions; call once before reading.",
+          "internal": false
+        },
+        {
+          "signature": "@adc_read($channel: u8) -> u16",
+          "summary": "Select $channel, start a conversion, block, and return the full-resolution (10-bit) result.",
+          "internal": false
+        },
+        {
+          "signature": "@adc_read_8bit($channel: u8) -> u8",
+          "summary": "As @adc_read but return only the most-significant 8 bits (0-255).",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/wdt",
+      "title": "Watchdog timer",
+      "summary": "Resets the microcontroller if the program fails to 'kick' the watchdog within a configured timeout.",
+      "depends_on_target": true,
+      "imports": ["std/atomic"],
+      "functions": [
+        {
+          "signature": "@wdt_enable($prescaler: u8)",
+          "summary": "Enable the watchdog with a timeout selected by $prescaler (see value-to-timeout table).",
+          "internal": false
+        },
+        {
+          "signature": "@wdt_reset()",
+          "summary": "Reset (kick) the watchdog timer, restarting its countdown.",
+          "internal": false
+        },
+        {
+          "signature": "@wdt_disable()",
+          "summary": "Disable the watchdog timer.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/uart",
+      "title": "Serial USART",
+      "summary": "Blocking, polled access to the USART for asynchronous serial I/O (no buffering, no interrupts).",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@uart_init($ubrr: u16)",
+          "summary": "Initialise USART0: set baud divisor $ubrr and enable TX/RX in 8-N-1 format.",
+          "internal": false
+        },
+        {
+          "signature": "@uart_send($data: u8)",
+          "summary": "Transmit one byte, blocking until the transmit data register is empty first.",
+          "internal": false
+        },
+        {
+          "signature": "@uart_receive() -> u8",
+          "summary": "Block until a byte has been received, then return it.",
+          "internal": false
+        },
+        {
+          "signature": "@uart_available() -> u8",
+          "summary": "Return non-zero if a received byte is waiting to be read, 0 otherwise.",
+          "internal": false
+        },
+        {
+          "signature": "@uart_print_str($s: str ram)",
+          "summary": "Transmit a NUL-terminated string from RAM, one byte at a time.",
+          "internal": false
+        },
+        {
+          "signature": "@uart_print_char($char: u8)",
+          "summary": "Convenience wrapper that transmits a single character $char.",
+          "internal": false
+        },
+        {
+          "signature": "@uart_println()",
+          "summary": "Send a carriage return (13) followed by a line feed (10) - a CRLF line terminator.",
+          "internal": false
+        },
+        {
+          "signature": "@_uart_wait_tx()",
+          "summary": "Internal: block until the transmit register is ready.",
+          "internal": true
+        }
+      ],
+      "notes": "The same API mirrors USART0 as numbered families uart1..uart5 (e.g. @uart1_init/@uart1_send/@uart1_receive/@uart1_available/@uart1_print_str/@uart1_print_char/@uart1_println, each with an internal @_uartN_wait_tx). Only call into an instance the target has."
+    },
+    {
+      "name": "std/spi",
+      "title": "SPI master",
+      "summary": "Blocking master-mode SPI: configure the hardware SPI peripheral and exchange single bytes.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@spi_init_master_raw()",
+          "summary": "Initialise SPI in master mode with a default 'raw' configuration (no chip-select management).",
+          "internal": false
+        },
+        {
+          "signature": "@spi_transfer($data: u8) -> u8",
+          "summary": "Shift $data out over MOSI while shifting a byte in over MISO; block and return the received byte.",
+          "internal": false
+        }
+      ],
+      "notes": "A second SPI peripheral exposes the same two calls on the spi1 family: @spi1_init_master_raw() and @spi1_transfer($data: u8) -> u8."
+    },
+    {
+      "name": "std/math",
+      "title": "Fixed-point math",
+      "summary": "A math library working entirely in Q8.8 fixed-point (r16): constants, rounding, trig, logs, and integer number theory.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@pi() -> r16",
+          "summary": "Archimedes' constant pi (~3.14 in Q8.8).",
+          "internal": false
+        },
+        {
+          "signature": "@e() -> r16",
+          "summary": "Euler's number e (~2.718).",
+          "internal": false
+        },
+        {
+          "signature": "@tau() -> r16",
+          "summary": "tau = 2*pi (~6.283).",
+          "internal": false
+        },
+        {
+          "signature": "@abs($x: r16) -> r16",
+          "summary": "Absolute value of a signed fixed-point $x.",
+          "internal": false
+        },
+        {
+          "signature": "@fabs($x: r16) -> r16",
+          "summary": "Absolute value (floating-style alias of @abs for fixed-point values).",
+          "internal": false
+        },
+        {
+          "signature": "@ceil($x: r16) -> r16",
+          "summary": "Round $x up to the nearest integer value (toward +infinity).",
+          "internal": false
+        },
+        {
+          "signature": "@floor($x: r16) -> r16",
+          "summary": "Round $x down to the nearest integer value (toward -infinity).",
+          "internal": false
+        },
+        {
+          "signature": "@trunc($x: r16) -> r16",
+          "summary": "Round $x toward zero, discarding the fractional part.",
+          "internal": false
+        },
+        {
+          "signature": "@copysign($x: r16, $y: r16) -> r16",
+          "summary": "Return a value with the magnitude of $x and the sign of $y.",
+          "internal": false
+        },
+        {
+          "signature": "@fmod($x: r16, $y: r16) -> r16",
+          "summary": "Floating-style remainder of $x divided by $y.",
+          "internal": false
+        },
+        {
+          "signature": "@min($a: r16, $b: r16) -> r16",
+          "summary": "The smaller of two signed fixed-point values.",
+          "internal": false
+        },
+        {
+          "signature": "@max($a: r16, $b: r16) -> r16",
+          "summary": "The larger of two signed fixed-point values.",
+          "internal": false
+        },
+        {
+          "signature": "@clamp($val: r16, $min_val: r16, $max_val: r16) -> r16",
+          "summary": "Constrain $val to the inclusive range [$min_val, $max_val].",
+          "internal": false
+        },
+        {
+          "signature": "@map($val: r16, $in_min: r16, $in_max: r16, $out_min: r16, $out_max: r16) -> r16",
+          "summary": "Linearly remap $val from the input range to the output range.",
+          "internal": false
+        },
+        {
+          "signature": "@isclose($a: r16, $b: r16, $rel_tol: r16) -> r16",
+          "summary": "Test whether $a and $b are within tolerance $rel_tol of each other.",
+          "internal": false
+        },
+        {
+          "signature": "@isnan($x: r16) -> r16",
+          "summary": "Whether $x is NaN; fixed-point has no NaN, so always false.",
+          "internal": false
+        },
+        {
+          "signature": "@isinf($x: r16) -> r16",
+          "summary": "Whether $x is +/-infinity; fixed-point has no infinities.",
+          "internal": false
+        },
+        {
+          "signature": "@isfinite($x: r16) -> r16",
+          "summary": "Whether $x is finite (always true for a fixed-point value).",
+          "internal": false
+        },
+        {
+          "signature": "@pow($base: r16, $exp: u16) -> r16",
+          "summary": "$base raised to the integer power $exp by binary exponentiation.",
+          "internal": false
+        },
+        {
+          "signature": "@sqrt($x: r16) -> r16",
+          "summary": "Square root of $x by digit-by-digit (binary) extraction.",
+          "internal": false
+        },
+        {
+          "signature": "@exp($x: r16) -> r16",
+          "summary": "e raised to the power $x via a 5th-degree Maclaurin series (input capped at 5.0).",
+          "internal": false
+        },
+        {
+          "signature": "@log($x: r16) -> r16",
+          "summary": "Natural logarithm ln($x) via range-reduction against e and a Taylor series.",
+          "internal": false
+        },
+        {
+          "signature": "@log2($x: r16) -> r16",
+          "summary": "Base-2 logarithm, computed as @log divided by ln 2.",
+          "internal": false
+        },
+        {
+          "signature": "@log10($x: r16) -> r16",
+          "summary": "Base-10 logarithm, computed as @log divided by ln 10.",
+          "internal": false
+        },
+        {
+          "signature": "@sin($deg: u16) -> r16",
+          "summary": "Sine of $deg degrees, using quadrant symmetry.",
+          "internal": false
+        },
+        {
+          "signature": "@cos($deg: u16) -> r16",
+          "summary": "Cosine of $deg degrees (a 90-degree phase shift of sine).",
+          "internal": false
+        },
+        {
+          "signature": "@tan($deg: u16) -> r16",
+          "summary": "Tangent of $deg degrees, as sine over cosine.",
+          "internal": false
+        },
+        {
+          "signature": "@radians($deg: u16) -> r16",
+          "summary": "Convert $deg degrees to radians (returned as Q8.8).",
+          "internal": false
+        },
+        {
+          "signature": "@degrees($rad: r16) -> u16",
+          "summary": "Convert $rad radians (Q8.8) to whole degrees.",
+          "internal": false
+        },
+        {
+          "signature": "@hypot($x: r16, $y: r16) -> r16",
+          "summary": "sqrt($x^2 + $y^2), computed to avoid intermediate overflow.",
+          "internal": false
+        },
+        {
+          "signature": "@dist($x1: r16, $y1: r16, $x2: r16, $y2: r16) -> r16",
+          "summary": "Euclidean distance between the points ($x1,$y1) and ($x2,$y2).",
+          "internal": false
+        },
+        {
+          "signature": "@sinh($x: r16) -> r16",
+          "summary": "Hyperbolic sine.",
+          "internal": false
+        },
+        {
+          "signature": "@cosh($x: r16) -> r16",
+          "summary": "Hyperbolic cosine.",
+          "internal": false
+        },
+        {
+          "signature": "@tanh($x: r16) -> r16",
+          "summary": "Hyperbolic tangent, as sinh/cosh.",
+          "internal": false
+        },
+        {
+          "signature": "@asinh($x: r16) -> r16",
+          "summary": "Inverse hyperbolic sine.",
+          "internal": false
+        },
+        {
+          "signature": "@acosh($x: r16) -> r16",
+          "summary": "Inverse hyperbolic cosine.",
+          "internal": false
+        },
+        {
+          "signature": "@atanh($x: r16) -> r16",
+          "summary": "Inverse hyperbolic tangent.",
+          "internal": false
+        },
+        {
+          "signature": "@gcd($a: u16, $b: u16) -> u16",
+          "summary": "Greatest common divisor, by the Euclidean algorithm.",
+          "internal": false
+        },
+        {
+          "signature": "@lcm($a: u16, $b: u16) -> u16",
+          "summary": "Least common multiple of $a and $b.",
+          "internal": false
+        },
+        {
+          "signature": "@factorial($n: u8) -> u16",
+          "summary": "$n! computed iteratively (overflows u16 for $n above 8).",
+          "internal": false
+        },
+        {
+          "signature": "@fibonacci($n: u8) -> u16",
+          "summary": "The $n-th Fibonacci number, computed iteratively.",
+          "internal": false
+        },
+        {
+          "signature": "@perm($n: u8, $k: u8) -> u16",
+          "summary": "The number of permutations of $n items taken $k at a time.",
+          "internal": false
+        },
+        {
+          "signature": "@gamma($x: u8) -> u16",
+          "summary": "The Gamma function for integer input, i.e. ($x - 1)!.",
+          "internal": false
+        },
+        {
+          "signature": "@_q88_mul($a: r16, $b: r16) -> r16",
+          "summary": "Internal Q8.8 fixed-point multiply primitive.",
+          "internal": true
+        },
+        {
+          "signature": "@_q88_div($a: r16, $b: r16) -> r16",
+          "summary": "Internal Q8.8 fixed-point divide primitive.",
+          "internal": true
+        },
+        {
+          "signature": "@_sin_180($x: u16) -> r16",
+          "summary": "Internal sine helper over the 0-180 degree range.",
+          "internal": true
+        }
+      ],
+      "notes": "Trigonometric angles are given in whole degrees as u16, not radians. Integer number-theory functions take and return plain integers, not fixed-point."
+    },
+    {
+      "name": "std/eeprom",
+      "title": "EEPROM",
+      "summary": "Byte-wise access to the on-chip EEPROM, which retains its contents across power cycles.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@eeprom_read($addr: u16) -> u8",
+          "summary": "Return the byte stored at EEPROM address $addr (waits for readiness first).",
+          "internal": false
+        },
+        {
+          "signature": "@eeprom_write($addr: u16, $val: u8)",
+          "summary": "Store byte $val at EEPROM address $addr (waits for readiness first).",
+          "internal": false
+        },
+        {
+          "signature": "@_eeprom_wait()",
+          "summary": "Internal: block until any pending EEPROM write completes.",
+          "internal": true
+        }
+      ],
+      "notes": "Uses the classic EECR/EEAR/EEDR protocol; available on AVRe/AVRe+ cores only - rejected at compile time on AVRxt, AVRxm, and AVRrc targets."
+    },
+    {
+      "name": "std/boot",
+      "title": "Flash self-programming (SPM)",
+      "summary": "Wraps the AVR Store-Program-Memory protocol so a bootloader-section program can rewrite the device's own Flash.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@boot_page_erase($addr: u16)",
+          "summary": "Erase the Flash page that contains byte address $addr.",
+          "internal": false
+        },
+        {
+          "signature": "@boot_page_fill($addr: u16, $word: u16)",
+          "summary": "Load one 16-bit $word into the temporary page buffer.",
+          "internal": false
+        },
+        {
+          "signature": "@boot_page_write($addr: u16)",
+          "summary": "Write the filled page buffer to Flash at page byte address $addr.",
+          "internal": false
+        },
+        {
+          "signature": "@boot_rww_enable()",
+          "summary": "Re-enable the Read-While-Write section so the application can run again after a page write.",
+          "internal": false
+        }
+      ],
+      "notes": "The program must be a bootloader (declared with boot <addr>), interrupts must be disabled around programming, and addresses are byte addresses into Flash. Not available on parts without SPM or on the reduced AVRrc core."
+    },
+    {
+      "name": "std/crc",
+      "title": "Checksums",
+      "summary": "Cyclic redundancy checks (CRC-8 and CRC-16) over a block of bytes in SRAM for data integrity validation.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@crc8($data: ptr ram u8, $len: u16) -> u8",
+          "summary": "Compute the CRC-8 Dallas/Maxim checksum over $len bytes at $data (used by 1-Wire devices).",
+          "internal": false
+        },
+        {
+          "signature": "@crc16($data: ptr ram u8, $len: u16) -> u16",
+          "summary": "Compute the CRC-16 IBM/ANSI checksum over $len bytes at $data (used by Modbus RTU).",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/bootloader",
+      "title": "Serial firmware bootloader",
+      "summary": "A ready-made serial bootloader that rewrites the application Flash with an image streamed over USART0.",
+      "depends_on_target": true,
+      "imports": ["std/uart", "std/boot", "std/crc"],
+      "functions": [
+        {
+          "signature": "@bootloader_run($ubrr: u16)",
+          "summary": "Entry point: init USART0 at divisor $ubrr, wait for sync, then service the upload protocol (or boot the existing app).",
+          "internal": false
+        },
+        {
+          "signature": "@bl_read_into($buf: ptr ram u8, $off: u16, $n: u16)",
+          "summary": "Internal helper used by @bootloader_run to read bytes into a buffer.",
+          "internal": true
+        },
+        {
+          "signature": "@bl_resync()",
+          "summary": "Internal helper used by @bootloader_run to resynchronise the frame stream.",
+          "internal": true
+        },
+        {
+          "signature": "@bl_wait_sync() -> u8",
+          "summary": "Internal helper used by @bootloader_run to wait for the sync magic.",
+          "internal": true
+        },
+        {
+          "signature": "@bl_write_page($buf: ptr ram u8, $addr: u16, $data_off: u16)",
+          "summary": "Internal helper used by @bootloader_run to program one Flash page.",
+          "internal": true
+        },
+        {
+          "signature": "@bl_dispatch($buf: ptr ram u8, $cmd: u8, $len: u16)",
+          "summary": "Internal helper used by @bootloader_run to dispatch a protocol command.",
+          "internal": true
+        }
+      ],
+      "notes": "Supports 32 KB/64 KB ATmega parts with UART, SPM, and a real boot section (plus AT90CAN32/64). Page size and boot-section start are selected from the target and each per-target block carries its own boot directive, so you do not write a boot <addr> line yourself."
+    },
+    {
+      "name": "std/string",
+      "title": "Strings",
+      "summary": "Operations on NUL-terminated SRAM strings plus the usual character classification predicates.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@strlen($s: str ram) -> u16",
+          "summary": "Return the number of bytes in $s before its NUL terminator.",
+          "internal": false
+        },
+        {
+          "signature": "@strcpy($dest: ptr ram u8, $src: str ram)",
+          "summary": "Copy $src, including its NUL terminator, into $dest.",
+          "internal": false
+        },
+        {
+          "signature": "@strncpy($dest: ptr ram u8, $src: str ram, $n: u16)",
+          "summary": "Copy up to $n characters from $src into $dest, padding with NUL if shorter.",
+          "internal": false
+        },
+        {
+          "signature": "@strcat($dest: ptr ram u8, $src: str ram)",
+          "summary": "Append $src to the end of the existing string in $dest.",
+          "internal": false
+        },
+        {
+          "signature": "@strncat($dest: ptr ram u8, $src: str ram, $n: u16)",
+          "summary": "Append up to $n characters of $src to $dest and NUL-terminate the result.",
+          "internal": false
+        },
+        {
+          "signature": "@strcmp($s1: str ram, $s2: str ram) -> i16",
+          "summary": "Compare two strings lexicographically; 0 if equal, else signed diff of first differing bytes.",
+          "internal": false
+        },
+        {
+          "signature": "@strncmp($s1: str ram, $s2: str ram, $n: u16) -> i16",
+          "summary": "As @strcmp but compare at most $n characters.",
+          "internal": false
+        },
+        {
+          "signature": "@strchr($s: str ram, $c: u8) -> ptr ram u8",
+          "summary": "Return a pointer to the first occurrence of byte $c in $s, or 0.",
+          "internal": false
+        },
+        {
+          "signature": "@strrchr($s: str ram, $c: u8) -> ptr ram u8",
+          "summary": "Return a pointer to the last occurrence of byte $c in $s, or 0.",
+          "internal": false
+        },
+        {
+          "signature": "@strstr($haystack: str ram, $needle: str ram) -> ptr ram u8",
+          "summary": "Return a pointer to the first occurrence of substring $needle in $haystack, or 0.",
+          "internal": false
+        },
+        {
+          "signature": "@strspn($s: str ram, $accept: str ram) -> u16",
+          "summary": "Return the length of the initial run of $s made up entirely of characters from $accept.",
+          "internal": false
+        },
+        {
+          "signature": "@strcspn($s: str ram, $reject: str ram) -> u16",
+          "summary": "Return the length of the initial run of $s made up entirely of characters not in $reject.",
+          "internal": false
+        },
+        {
+          "signature": "@strpbrk($s: str ram, $accept: str ram) -> ptr ram u8",
+          "summary": "Return a pointer to the first character in $s that is any of the characters in $accept, or 0.",
+          "internal": false
+        },
+        {
+          "signature": "@tolower($c: u8) -> u8",
+          "summary": "Return the lowercase form of $c if uppercase, otherwise $c unchanged.",
+          "internal": false
+        },
+        {
+          "signature": "@toupper($c: u8) -> u8",
+          "summary": "Return the uppercase form of $c if lowercase, otherwise $c unchanged.",
+          "internal": false
+        },
+        {
+          "signature": "@isspace($c: u8) -> bool",
+          "summary": "True for whitespace: space, tab, CR, LF, vertical tab, form feed.",
+          "internal": false
+        },
+        {
+          "signature": "@isdigit($c: u8) -> bool",
+          "summary": "True for a decimal digit '0'-'9'.",
+          "internal": false
+        },
+        {
+          "signature": "@isalpha($c: u8) -> bool",
+          "summary": "True for an alphabetic letter.",
+          "internal": false
+        },
+        {
+          "signature": "@isalnum($c: u8) -> bool",
+          "summary": "True for a letter or a digit.",
+          "internal": false
+        },
+        {
+          "signature": "@isxdigit($c: u8) -> bool",
+          "summary": "True for a hexadecimal digit (0-9, A-F, a-f).",
+          "internal": false
+        },
+        {
+          "signature": "@islower($c: u8) -> bool",
+          "summary": "True for a lowercase letter.",
+          "internal": false
+        },
+        {
+          "signature": "@isupper($c: u8) -> bool",
+          "summary": "True for an uppercase letter.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/sleep",
+      "title": "Sleep modes",
+      "summary": "Helpers to put the CPU into one of the AVR sleep modes to save power until an interrupt wakes it.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@sleep_idle()",
+          "summary": "Enter Idle mode: the CPU stops but peripherals keep running; any interrupt wakes it.",
+          "internal": false
+        },
+        {
+          "signature": "@sleep_powerdown()",
+          "summary": "Enter Power-down mode: nearly everything stops; only asynchronous sources can wake the device.",
+          "internal": false
+        },
+        {
+          "signature": "@sleep_standby()",
+          "summary": "Enter Standby mode: like power-down but the main oscillator keeps running for faster wake-up.",
+          "internal": false
+        },
+        {
+          "signature": "@sleep_disable()",
+          "summary": "Clear the sleep-enable bit so a stray sleep instruction cannot take effect.",
+          "internal": false
+        },
+        {
+          "signature": "@sleep_cpu()",
+          "summary": "(undocumented) Execute the sleep instruction to enter the currently configured sleep mode.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/font",
+      "title": "Text rendering",
+      "summary": "A 5x8 bitmap font for driving small displays, with buffer, library-buffer, and streaming consumers.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@font_width() -> u8",
+          "summary": "Glyph width in columns (bytes per character) - 5.",
+          "internal": false
+        },
+        {
+          "signature": "@font_height() -> u8",
+          "summary": "Glyph height in pixels (bits per column byte) - 8.",
+          "internal": false
+        },
+        {
+          "signature": "@font_advance() -> u8",
+          "summary": "Horizontal advance per character: glyph width plus one spacing column - 6.",
+          "internal": false
+        },
+        {
+          "signature": "@font_get_col($char: u8, $col: u8) -> u8",
+          "summary": "Return one column byte (index 0-4) of the glyph for ASCII code $char; out-of-range returns 0.",
+          "internal": false
+        },
+        {
+          "signature": "@font_get_glyph($char: u8, $dest: ptr ram u8)",
+          "summary": "Copy all 5 column bytes of $char's glyph into $dest.",
+          "internal": false
+        },
+        {
+          "signature": "@font_render($str: str ram, $dest: ptr ram u8, $max_cols: u16) -> u16",
+          "summary": "Render $str into caller buffer $dest as column bytes, capped at $max_cols; returns columns written.",
+          "internal": false
+        },
+        {
+          "signature": "@font_text_cols($str: str ram) -> u16",
+          "summary": "Number of columns a string needs when rendered (characters x advance of 6).",
+          "internal": false
+        },
+        {
+          "signature": "@font_render_capacity() -> u16",
+          "summary": "The column capacity of the internal buffer used by @font_render_buf.",
+          "internal": false
+        },
+        {
+          "signature": "@font_render_buf($str: str ram, $out_cols: ptr ram u8) -> ptr ram u8",
+          "summary": "Render into a shared library-owned buffer, writing the column count to *$out_cols and returning the stream pointer.",
+          "internal": false
+        },
+        {
+          "signature": "@font_stream($str: str ram, $sink: fn(u8))",
+          "summary": "Stream the column bitmap of $str to callback $sink one byte at a time, buffering nothing.",
+          "internal": false
+        },
+        {
+          "signature": "@font_fold($str: str ram, $init: u8, $sink: fn(u8,u8)->u8) -> u8",
+          "summary": "Fold the column bitmap of $str through callback $sink threading an accumulator from $init.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/atomic",
+      "title": "Critical sections",
+      "summary": "Guards a sequence of operations from interruption by saving, disabling, and restoring the interrupt state.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@atomic_start() -> u8",
+          "summary": "Begin a critical section: save SREG, disable interrupts, and return the saved SREG value.",
+          "internal": false
+        },
+        {
+          "signature": "@atomic_end($sreg_val: u8)",
+          "summary": "End a critical section by restoring the SREG value returned from @atomic_start.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/twi",
+      "title": "I2C / TWI master",
+      "summary": "Two-Wire Interface (I2C) master primitives: start, address/data write, acknowledged reads, and stop.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@twi_init($twbr_val: u8)",
+          "summary": "Initialise the TWI peripheral as a master with bit-rate register value $twbr_val.",
+          "internal": false
+        },
+        {
+          "signature": "@twi_start()",
+          "summary": "Transmit a START condition and wait for it to complete.",
+          "internal": false
+        },
+        {
+          "signature": "@twi_stop()",
+          "summary": "Transmit a STOP condition, releasing the bus and ending the transaction.",
+          "internal": false
+        },
+        {
+          "signature": "@twi_write($data: u8)",
+          "summary": "Write one byte $data onto the bus and wait for the transfer to finish.",
+          "internal": false
+        },
+        {
+          "signature": "@twi_read_ack() -> u8",
+          "summary": "Read one byte from the slave and return an ACK ('send more'); returns the received byte.",
+          "internal": false
+        },
+        {
+          "signature": "@twi_read_nack() -> u8",
+          "summary": "Read one byte from the slave and return a NACK ('last byte'); returns the received byte.",
+          "internal": false
+        },
+        {
+          "signature": "@_twi_wait()",
+          "summary": "Internal: block until the TWI hardware sets its interrupt flag.",
+          "internal": true
+        }
+      ],
+      "notes": "A second TWI peripheral provides the same API on the twi1 family (@twi1_init, @twi1_start, @twi1_stop, @twi1_write, @twi1_read_ack, @twi1_read_nack, with internal @_twi1_wait)."
+    },
+    {
+      "name": "std/timer",
+      "title": "Timers",
+      "summary": "Direct control of the 8-bit Timer0 and 16-bit Timer1: prescaler, compare values, count, CTC mode, and compare-A interrupt.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@timer0_set_prescaler($prescaler: u8)",
+          "summary": "Select Timer0's clock source/prescaler using the timer's clock-select bit pattern.",
+          "internal": false
+        },
+        {
+          "signature": "@timer0_set_compare_a($val: u8)",
+          "summary": "Set the Output Compare A value (in CTC mode the timer resets at this count).",
+          "internal": false
+        },
+        {
+          "signature": "@timer0_set_compare_b($val: u8)",
+          "summary": "Set the Output Compare B value.",
+          "internal": false
+        },
+        {
+          "signature": "@timer0_read() -> u8",
+          "summary": "Return the current Timer0 counter value.",
+          "internal": false
+        },
+        {
+          "signature": "@timer0_write($val: u8)",
+          "summary": "Set the Timer0 counter to $val.",
+          "internal": false
+        },
+        {
+          "signature": "@timer0_ctc_mode()",
+          "summary": "Put Timer0 into Clear-Timer-on-Compare (CTC) mode for a periodic tick.",
+          "internal": false
+        },
+        {
+          "signature": "@timer0_enable_compa_int()",
+          "summary": "Unmask the Timer0 compare-match-A interrupt.",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_set_prescaler($prescaler: u8)",
+          "summary": "Select Timer1's clock source/prescaler.",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_set_compare_a($val: u16)",
+          "summary": "Set the 16-bit Output Compare A value.",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_set_compare_b($val: u16)",
+          "summary": "Set the 16-bit Output Compare B value.",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_read() -> u16",
+          "summary": "Return the current 16-bit Timer1 counter value.",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_write($val: u16)",
+          "summary": "Set the 16-bit Timer1 counter to $val.",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_ctc_mode()",
+          "summary": "Put Timer1 into CTC mode (counts up to compare A and resets).",
+          "internal": false
+        },
+        {
+          "signature": "@timer1_enable_compa_int()",
+          "summary": "Unmask the Timer1 compare-match-A interrupt.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/delay",
+      "title": "Delays",
+      "summary": "Blocking busy-wait delays built on the @burn intrinsic, scaled to the CPU clock via a user-defined @cpu_mhz().",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@delay_ms($ms: u16)",
+          "summary": "Delay for approximately $ms milliseconds, using the project clock from @cpu_mhz().",
+          "internal": false
+        },
+        {
+          "signature": "@delay_us($us: u16)",
+          "summary": "Delay for approximately $us microseconds, using the project clock from @cpu_mhz().",
+          "internal": false
+        },
+        {
+          "signature": "@_delay_ms($ms: u16, $clock_mhz: u16)",
+          "summary": "Delay for approximately $ms milliseconds at a CPU clock of $clock_mhz MHz.",
+          "internal": true
+        },
+        {
+          "signature": "@_delay_us($us: u16, $clock_mhz: u16)",
+          "summary": "Delay for approximately $us microseconds at a CPU clock of $clock_mhz MHz.",
+          "internal": true
+        }
+      ],
+      "notes": "The public delays require you to define @cpu_mhz() -> u16 once per project; call the underscore-prefixed primitives to pass the clock explicitly instead."
+    },
+    {
+      "name": "std/conv",
+      "title": "Number/string conversions",
+      "summary": "Conversions between integers and their decimal/hexadecimal textual representations.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@atoi($s: str ram) -> i16",
+          "summary": "Parse a decimal string into a signed 16-bit integer (a leading '-' is honoured).",
+          "internal": false
+        },
+        {
+          "signature": "@atou($s: str ram) -> u16",
+          "summary": "Parse a decimal string into an unsigned 16-bit integer.",
+          "internal": false
+        },
+        {
+          "signature": "@atou_hex($s: str ram) -> u16",
+          "summary": "Parse a hexadecimal string into an unsigned 16-bit integer (optional leading 0x/0X).",
+          "internal": false
+        },
+        {
+          "signature": "@itoa($val: i16, $buf: ptr ram u8)",
+          "summary": "Format signed integer $val as a NUL-terminated decimal string in $buf.",
+          "internal": false
+        },
+        {
+          "signature": "@utoa($val: u16, $buf: ptr ram u8)",
+          "summary": "Format unsigned integer $val as a NUL-terminated decimal string in $buf.",
+          "internal": false
+        },
+        {
+          "signature": "@utoa_hex($val: u16, $buf: ptr ram u8)",
+          "summary": "Format unsigned integer $val as a NUL-terminated hexadecimal string in $buf.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/mem",
+      "title": "Memory blocks",
+      "summary": "Routines operating on raw byte blocks in SRAM, plus a helper to copy from program (Flash) memory.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@memcpy_P($dest: ptr ram u8, $src: ptr flash u8, $len: u16)",
+          "summary": "Copy $len bytes from program (Flash) memory $src into SRAM $dest.",
+          "internal": false
+        },
+        {
+          "signature": "@memset($dest: ptr ram u8, $val: u8, $len: u16)",
+          "summary": "Fill the first $len bytes at $dest with the constant byte $val.",
+          "internal": false
+        },
+        {
+          "signature": "@memcmp($s1: ptr ram u8, $s2: ptr ram u8, $len: u16) -> i16",
+          "summary": "Compare the first $len bytes of $s1 and $s2; 0 if identical, else signed diff of first differing bytes.",
+          "internal": false
+        },
+        {
+          "signature": "@memcpy($dest: ptr ram u8, $src: ptr ram u8, $len: u16)",
+          "summary": "Copy $len bytes from $src to $dest in SRAM (regions must not overlap).",
+          "internal": false
+        },
+        {
+          "signature": "@memmove($dest: ptr ram u8, $src: ptr ram u8, $len: u16)",
+          "summary": "Copy $len bytes from $src to $dest, correctly handling overlapping regions.",
+          "internal": false
+        },
+        {
+          "signature": "@memchr($s: ptr ram u8, $c: u8, $n: u16) -> ptr ram u8",
+          "summary": "Return a pointer to the first occurrence of byte $c within the first $n bytes of $s, or 0.",
+          "internal": false
+        },
+        {
+          "signature": "@memrchr($s: ptr ram u8, $c: u8, $n: u16) -> ptr ram u8",
+          "summary": "Return a pointer to the last occurrence of byte $c within the first $n bytes of $s, or 0.",
+          "internal": false
+        },
+        {
+          "signature": "@memccpy($dest: ptr ram u8, $src: ptr ram u8, $c: u8, $len: u16) -> ptr ram u8",
+          "summary": "Copy bytes from $src to $dest, stopping after the first byte equal to $c; return the byte just past it, or 0.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/pwm",
+      "title": "Pulse-width modulation",
+      "summary": "Fast-PWM setup helpers for the 8-bit Timer0 and 16-bit Timer1, each with two output-compare channels A and B.",
+      "depends_on_target": true,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@pwm0_init_fast($prescaler: u8)",
+          "summary": "Configure Timer0 for fast-PWM with the given clock $prescaler select value.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm0_set_duty_a($duty: u8)",
+          "summary": "Set the duty cycle of channel A (0 = always low, 255 = always high).",
+          "internal": false
+        },
+        {
+          "signature": "@pwm0_set_duty_b($duty: u8)",
+          "summary": "Set the duty cycle of channel B.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm0_enable_output_a()",
+          "summary": "Connect channel A to its output pin so the PWM waveform is driven on the pin.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm0_enable_output_b()",
+          "summary": "Connect channel B to its output pin.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm0_stop()",
+          "summary": "Stop Timer0 (disable its clock source), halting PWM output.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm1_init_fast($prescaler: u8)",
+          "summary": "Configure Timer1 for fast-PWM with the given clock $prescaler select value.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm1_set_duty_a($duty: u16)",
+          "summary": "Set the 16-bit duty cycle of channel A.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm1_set_duty_b($duty: u16)",
+          "summary": "Set the 16-bit duty cycle of channel B.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm1_enable_output_a()",
+          "summary": "Connect channel A to its output pin.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm1_enable_output_b()",
+          "summary": "Connect channel B to its output pin.",
+          "internal": false
+        },
+        {
+          "signature": "@pwm1_stop()",
+          "summary": "Stop Timer1, halting PWM output.",
+          "internal": false
+        }
+      ]
+    },
+    {
+      "name": "std/ringbuf",
+      "title": "Ring buffer",
+      "summary": "A byte-oriented circular FIFO buffer with entirely caller-owned storage and bookkeeping bytes.",
+      "depends_on_target": false,
+      "imports": [],
+      "functions": [
+        {
+          "signature": "@ringbuf_init($buf: ptr ram u8, $head: ptr ram u8, $tail: ptr ram u8, $count: ptr ram u8)",
+          "summary": "Initialise an empty ring buffer, zeroing the head, tail, and count.",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_push($buf: ptr ram u8, $head: ptr ram u8, $count: ptr ram u8, $size: u8, $val: u8) -> u8",
+          "summary": "Append $val to the buffer; returns non-zero on success or 0 if full.",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_pop($buf: ptr ram u8, $tail: ptr ram u8, $count: ptr ram u8, $size: u8) -> u8",
+          "summary": "Remove and return the oldest byte (check @ringbuf_empty first).",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_full($count: ptr ram u8, $size: u8) -> u8",
+          "summary": "Return non-zero if the buffer is full (count equals $size).",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_empty($count: ptr ram u8) -> u8",
+          "summary": "Return non-zero if the buffer is empty (count is zero).",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_count($count: ptr ram u8) -> u8",
+          "summary": "Return the number of bytes currently stored.",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_clear($head: ptr ram u8, $tail: ptr ram u8, $count: ptr ram u8)",
+          "summary": "Discard all contents by resetting head, tail, and count to zero.",
+          "internal": false
+        },
+        {
+          "signature": "@ringbuf_peek($buf: ptr ram u8, $tail: ptr ram u8, $count: ptr ram u8) -> u8",
+          "summary": "Return the oldest byte without removing it.",
+          "internal": false
+        }
+      ]
+    }
+  ]
+}
