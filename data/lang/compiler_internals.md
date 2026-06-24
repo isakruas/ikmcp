@@ -316,4 +316,51 @@ Diagnostics are prefixed by phase, so an agent can classify them by prefix:
 
 Non-fatal `Warning: …` lines (e.g. implicit narrowing) are collected in
 `CodeGenerator.warnings` and printed to stderr; the compile still succeeds.
+
+---
+
+## 11. AST Structure (Abstract Syntax Tree)
+
+The parser (`parser.rs`) outputs an AST consisting of top-level declarations (`ASTNode`), sequential statements (`Stmt`), and value expressions (`Expr`):
+
+### Top-level Declarations (`ASTNode`)
+* `Const { name: String, ty: String, value: i32 }`: A constant register or value declaration (e.g., `const %PORTB: u16 = 0x25`).
+* `Func { name: String, params: Vec<(String, String)>, ret_ty: String, body: Vec<Stmt> }`: Subroutine declaration with parameters, return type, and body.
+* `Isr { vector: String, body: Vec<Stmt> }`: Interrupt service routine bound to a device vector.
+
+### Statements (`Stmt`)
+* `VarDecl { name: String, ty: String, expr: Expr, is_mut: bool }`: Variable declaration (e.g., `ram mut $x: u8 = 10`).
+* `Assign { expr: Expr, target: Expr, op: String }`: Assignment with optional compound operator (e.g., `->`, `->+`, `->-`).
+* `LoopInfinite { body: Vec<Stmt> }`: Infinite loop block (`loop * { ... }`).
+* `LoopRange { start: Expr, end: Expr, var_name: String, body: Vec<Stmt> }`: Half-open range loop (`loop start..end -> $i { ... }`).
+* `Conditional { cond: Expr, then_block: Vec<Stmt>, else_block: Option<Vec<Stmt>> }`: Branching conditional (`? condition { ... } : { ... }`).
+* `Switch { expr: Expr, cases: Vec<(Expr, Vec<Stmt>)>, default: Option<Vec<Stmt>> }`: Comparative jump table matching case expressions.
+* `Return { val: Option<Expr> }`: Return statement.
+* `ExprStmt { expr: Expr }`: Expression executed solely for side effects (e.g. a subroutine call).
+
+### Expressions (`Expr`)
+* `Literal(i32)`: Integer literal.
+* `FloatLiteral(f64)`: Fractional literal (scaled to fixed-point integer in the backend).
+* `StringLit(String)`: String literal (lowered to NUL-terminated byte data).
+* `AddrOf(Box<Expr>)`: Address-of operand (prefix `&`).
+* `Deref(Box<Expr>)`: Pointer dereference (prefix `*`).
+* `VarRef(String)`: Variable or constant reference.
+* `BinOp { left: Box<Expr>, op: String, right: Box<Expr> }`: Binary operation (e.g., `+`, `==`, `&&`).
+* `UnaryOp { op: String, expr: Box<Expr> }`: Unary operation (e.g., `!`, `~`, `-`).
+* `Call { name: String, args: Vec<Expr> }`: Call expression.
+
+---
+
+## 12. Deep Compiler Gotchas
+
+These gotchas are extracted directly from the compiler's source:
+
+1. **Semicolon Rejection:** Semicolons (`;`) are strictly forbidden by the lexer. A semicolon causes a `Lexical Error: Unexpected character ';'` immediately. Statements are separated solely by newlines.
+2. **Binary Literal Illusion (`0b`):** The lexer only parses base-10 decimals or base-16 hexadecimals (`0x`). If you write a binary literal like `0b1010`, the lexer splits it into the number `0` (the prefix) and the identifier `b1010`. In assignment position, this parses as two separate statements: `0` (for the assignment) and `b1010` (as a standalone expression statement). This causes a `Semantic Error: undefined constant 'b1010'`. Always use hex or decimal values instead.
+3. **Address-of Restrictions (`&`):**
+   - You cannot take the address of an intrinsic function (e.g., `&@nop` yields a `Semantic Error: cannot take address of intrinsic function '@nop'`).
+   - You cannot take the address of a register alias or constant (e.g., `&%PORTB` yields a `Semantic Error: cannot take address of '%PORTB'; constants and hardware registers have no data address`).
+4. **Hardware Register Overlap Conflict:** When allocating hardware constants (e.g. `const %PORTB: u16 = 0x25`), their addresses are checked against the compiler's static SRAM variable space (`sram_start` to `sram_free_ptr`). Overlapping them causes a `Memory Error: Hardware conflict`.
+5. **Call Stack Headroom Guard:** The compiler requires at least 32 bytes of SRAM headroom for the call stack (`const MIN_STACK_BYTES: u32 = 32`). If static SRAM variables (`ram mut/imut` or global variables) consume too much memory, leaving less than 32 bytes of headroom, a `Memory Error: static SRAM data leaves under 32 B for the call stack` is thrown.
+6. **Identical Code Folding (ICF):** Reachable functions with byte-identical compile streams are folded into a single function. If you rely on function pointers having distinct addresses, be aware that identical functions share the same entry address.
 ```
