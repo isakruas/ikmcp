@@ -1,0 +1,32 @@
+# Rust build artifacts
+/target/
+
+# ik8b and AVR build outputs
+*.hex
+*.elf
+*.eep
+*.eeprom
+*.lss
+*.lst
+*.map
+*.o
+*.d
+/out/
+/out.hex
+/tests/*.hex
+ikmcp_*/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+/tmp/
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

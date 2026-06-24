@@ -1,0 +1,362 @@
+// Copyright 2026 The IKMCP Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use regex::Regex;
+use crate::paths::Paths;
+
+fn truncate_str(s: &str, limit: usize) -> String {
+    if s.len() <= limit {
+        s.to_string()
+    } else {
+        format!("{}\n... [truncated {} more chars]", &s[..limit], s.len() - limit)
+    }
+}
+
+fn extract_diagnostics(stdout: &str, stderr: &str) -> Vec<String> {
+    let mut msgs = Vec::new();
+    for stream in &[stderr, stdout] {
+        for line in stream.lines() {
+            let s = line.trim();
+            if s.is_empty() {
+                continue;
+            }
+            let s_lower = s.to_lowercase();
+            let keywords = [
+                "error", "warning", "expected", "unexpected", "unknown",
+                "undefined", "mismatch", "cannot", "invalid", "unsupported",
+                "not found", "panic",
+            ];
+            if keywords.iter().any(|k| s_lower.contains(k)) {
+                msgs.push(s.to_string());
+            }
+        }
+    }
+    if msgs.len() > 200 {
+        msgs.truncate(200);
+    }
+    msgs
+}
+
+fn tempfile_dir(work_dir: &Path) -> Result<PathBuf, String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = work_dir.join(format!("ikmcp_{}", now));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create temp dir: {}", e))?;
+    Ok(dir)
+}
+
+pub fn compile_source(
+    paths: &Paths,
+    source: Option<&str>,
+    path: Option<&str>,
+    target: Option<&str>,
+    emit: &str,
+    report: bool,
+) -> Result<serde_json::Value, String> {
+    let ik8b_bin = paths.ik8b_bin.as_ref().ok_or("ik8b binary not found")?;
+    let work_dir = paths.ik8b_root.as_ref().cloned().unwrap_or_else(std::env::temp_dir);
+    
+    let mut is_temp = false;
+    let mut temp_dir_path = None;
+    let src_file_path = if let Some(p) = path {
+        let mut p_buf = PathBuf::from(p);
+        if !p_buf.is_absolute() {
+            p_buf = work_dir.join(p_buf);
+        }
+        if !p_buf.is_file() {
+            return Err(format!("source file not found: {}", p));
+        }
+        p_buf
+    } else if let Some(src) = source {
+        let mut full_src = src.to_string();
+        let target_re = Regex::new(r"(?m)^\s*target\s+\S+").unwrap();
+        if let Some(t) = target {
+            if !target_re.is_match(src) {
+                full_src = format!("target {}\n{}", t, src);
+            }
+        }
+        
+        let temp_dir = tempfile_dir(&work_dir)?;
+        let f_path = temp_dir.join("prog.ik");
+        std::fs::write(&f_path, full_src).map_err(|e| format!("failed to write temp source: {}", e))?;
+        temp_dir_path = Some(temp_dir);
+        is_temp = true;
+        f_path
+    } else {
+        return Err("either `source` or `path` is required".to_string());
+    };
+    
+    let out_file_path = src_file_path.with_extension(if emit == "hex" { "hex" } else { "ir" });
+    
+    let mut args = vec![
+        "build".to_string(),
+        src_file_path.to_string_lossy().into_owned(),
+        "-o".to_string(),
+        out_file_path.to_string_lossy().into_owned(),
+        "--emit".to_string(),
+        emit.to_string(),
+    ];
+    if report {
+        args.push("--report".to_string());
+    }
+    
+    let output = Command::new(ik8b_bin)
+        .args(&args)
+        .current_dir(&work_dir)
+        .output()
+        .map_err(|e| format!("failed to execute ik8b: {}", e))?;
+        
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    
+    let artifact = if out_file_path.is_file() {
+        std::fs::read_to_string(&out_file_path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    
+    let diagnostics = extract_diagnostics(&stdout, &stderr);
+    
+    if is_temp {
+        if let Some(td) = temp_dir_path {
+            let _ = std::fs::remove_dir_all(td);
+        }
+    }
+    
+    Ok(serde_json::json!({
+        "ok": output.status.success(),
+        "returncode": output.status.code().unwrap_or(-1),
+        "emit": emit,
+        "stdout": truncate_str(&stdout, 60000),
+        "stderr": truncate_str(&stderr, 60000),
+        "artifact": truncate_str(&artifact, 60000),
+        "diagnostics": diagnostics,
+    }))
+}
+
+pub fn check_source(paths: &Paths, source: Option<&str>, path: Option<&str>) -> Result<serde_json::Value, String> {
+    let r = compile_source(paths, source, path, None, "hex", false)?;
+    Ok(serde_json::json!({
+        "ok": r["ok"],
+        "returncode": r["returncode"],
+        "diagnostics": r["diagnostics"],
+        "stdout": r["stdout"],
+        "stderr": r["stderr"]
+    }))
+}
+
+pub fn simulate(
+    paths: &Paths,
+    source: Option<&str>,
+    path: Option<&str>,
+    hex_path: Option<&str>,
+    target: Option<&str>,
+    mcu: Option<&str>,
+    trace: bool,
+    dump: bool,
+    limit: Option<u64>,
+    peek: Option<&str>,
+    peek_len: Option<u64>,
+    irq: Option<Vec<u64>>,
+    irq_at: Option<Vec<String>>,
+    irq_every: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let ik8b_bin = paths.ik8b_bin.as_ref().ok_or("ik8b binary not found")?;
+    let work_dir = paths.ik8b_root.as_ref().cloned().unwrap_or_else(std::env::temp_dir);
+    
+    let mut sim_opts = Vec::new();
+    if trace {
+        sim_opts.push("--trace".to_string());
+    }
+    if dump {
+        sim_opts.push("--dump".to_string());
+    }
+    if let Some(l) = limit {
+        sim_opts.push("--limit".to_string());
+        sim_opts.push(l.to_string());
+    }
+    if let Some(p) = peek {
+        sim_opts.push("--peek".to_string());
+        sim_opts.push(p.to_string());
+    }
+    if let Some(pl) = peek_len {
+        sim_opts.push("--peek-len".to_string());
+        sim_opts.push(pl.to_string());
+    }
+    if let Some(ref irqs) = irq {
+        for v in irqs {
+            sim_opts.push("--irq".to_string());
+            sim_opts.push(v.to_string());
+        }
+    }
+    if let Some(ref irq_ats) = irq_at {
+        for v in irq_ats {
+            sim_opts.push("--irq-at".to_string());
+            sim_opts.push(v.clone());
+        }
+    }
+    if let Some(ref irq_everys) = irq_every {
+        for v in irq_everys {
+            sim_opts.push("--irq-every".to_string());
+            sim_opts.push(v.clone());
+        }
+    }
+    
+    if let Some(hp) = hex_path {
+        let mut hp_buf = PathBuf::from(hp);
+        if !hp_buf.is_absolute() {
+            hp_buf = work_dir.join(hp_buf);
+        }
+        if !hp_buf.is_file() {
+            return Err(format!("hex file not found: {}", hp));
+        }
+        let mcu_val = mcu.ok_or("`mcu` is required when simulating a .hex image")?;
+        
+        let mut args = vec![
+            "sim".to_string(),
+            hp_buf.to_string_lossy().into_owned(),
+            "--mcu".to_string(),
+            mcu_val.to_string(),
+        ];
+        args.extend(sim_opts);
+        
+        let output = Command::new(ik8b_bin)
+            .args(&args)
+            .current_dir(&work_dir)
+            .output()
+            .map_err(|e| format!("failed to execute simulator: {}", e))?;
+            
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        
+        return Ok(serde_json::json!({
+            "ok": output.status.success(),
+            "returncode": output.status.code().unwrap_or(-1),
+            "mode": "sim",
+            "halted_illegal_opcode": output.status.code() == Some(2),
+            "stdout": truncate_str(&stdout, 60000),
+            "stderr": truncate_str(&stderr, 60000),
+            "diagnostics": extract_diagnostics(&stdout, &stderr),
+        }));
+    }
+    
+    let mut is_temp = false;
+    let mut temp_dir_path = None;
+    let src_file_path = if let Some(p) = path {
+        let mut p_buf = PathBuf::from(p);
+        if !p_buf.is_absolute() {
+            p_buf = work_dir.join(p_buf);
+        }
+        if !p_buf.is_file() {
+            return Err(format!("source file not found: {}", p));
+        }
+        p_buf
+    } else if let Some(src) = source {
+        let mut full_src = src.to_string();
+        let target_re = Regex::new(r"(?m)^\s*target\s+\S+").unwrap();
+        if let Some(t) = target {
+            if !target_re.is_match(src) {
+                full_src = format!("target {}\n{}", t, src);
+            }
+        }
+        
+        let temp_dir = tempfile_dir(&work_dir)?;
+        let f_path = temp_dir.join("prog.ik");
+        std::fs::write(&f_path, full_src).map_err(|e| format!("failed to write temp source: {}", e))?;
+        temp_dir_path = Some(temp_dir);
+        is_temp = true;
+        f_path
+    } else {
+        return Err("either `source` or `path` is required".to_string());
+    };
+    
+    let mut args = vec![
+        "run".to_string(),
+        src_file_path.to_string_lossy().into_owned(),
+    ];
+    args.extend(sim_opts);
+    
+    let output = Command::new(ik8b_bin)
+        .args(&args)
+        .current_dir(&work_dir)
+        .output()
+        .map_err(|e| format!("failed to execute simulator: {}", e))?;
+        
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    
+    if is_temp {
+        if let Some(td) = temp_dir_path {
+            let _ = std::fs::remove_dir_all(td);
+        }
+    }
+    
+    Ok(serde_json::json!({
+        "ok": output.status.success(),
+        "returncode": output.status.code().unwrap_or(-1),
+        "mode": "run",
+        "halted_illegal_opcode": output.status.code() == Some(2),
+        "stdout": truncate_str(&stdout, 60000),
+        "stderr": truncate_str(&stderr, 60000),
+        "diagnostics": extract_diagnostics(&stdout, &stderr),
+    }))
+}
+
+pub fn run_devices(paths: &Paths, filter_str: Option<&str>) -> Result<Vec<serde_json::Value>, String> {
+    let ik8b_bin = paths.ik8b_bin.as_ref().ok_or("ik8b binary not found")?;
+    let work_dir = paths.ik8b_root.as_ref().cloned().unwrap_or_else(std::env::temp_dir);
+    
+    let output = Command::new(ik8b_bin)
+        .arg("devices")
+        .current_dir(&work_dir)
+        .output()
+        .map_err(|e| format!("failed to execute ik8b devices: {}", e))?;
+        
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut rows = Vec::new();
+    let dev_re = Regex::new(r"^(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(0x[0-9A-Fa-f]+)\s*$").unwrap();
+    
+    for line in stdout.lines() {
+        if let Some(caps) = dev_re.captures(line) {
+            let core = caps[1].to_string();
+            let name = caps[2].to_string();
+            let sram: u64 = caps[3].parse().unwrap_or(0);
+            let flash: u64 = caps[4].parse().unwrap_or(0);
+            let eeprom: u64 = caps[5].parse().unwrap_or(0);
+            let sram_start = caps[6].to_string();
+            
+            rows.push(serde_json::json!({
+                "core": core,
+                "name": name,
+                "sram": sram,
+                "flash": flash,
+                "eeprom": eeprom,
+                "sram_start": sram_start,
+            }));
+        }
+    }
+    
+    if let Some(f) = filter_str {
+        let f_lower = f.to_lowercase();
+        rows.retain(|r| {
+            let name = r["name"].as_str().unwrap_or("").to_lowercase();
+            let core = r["core"].as_str().unwrap_or("").to_lowercase();
+            name.contains(&f_lower) || core == f_lower
+        });
+    }
+    
+    Ok(rows)
+}

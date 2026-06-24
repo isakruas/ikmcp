@@ -1,0 +1,23 @@
+{
+  "devices": [
+    {"file": "led.rhai", "name": "LED", "bus": "none", "pins": ["anode"], "summary": "Single LED that lights when its wired MCU pin drives high."},
+    {"file": "rgb_led.rhai", "name": "RGB LED", "bus": "none", "pins": ["r", "g", "b"], "summary": "RGB LED whose mixed color comes from three MCU pins (one per channel)."},
+    {"file": "push_button.rhai", "name": "Push Button", "bus": "none", "pins": ["pin"], "summary": "Momentary button to GND: pulls the wired pin low while held (use the internal pull-up)."},
+    {"file": "seven_segment.rhai", "name": "7-Segment", "bus": "none", "pins": ["a", "b", "c", "d", "e", "f", "g", "dp"], "summary": "Common-cathode 7-segment digit with decimal point, one pin per segment."},
+    {"file": "led_bar.rhai", "name": "LED Bar (8)", "bus": "none", "pins": ["l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7"], "summary": "8-LED bar graph driven by one MCU pin per LED."},
+    {"file": "potentiometer.rhai", "name": "Potentiometer", "bus": "none", "pins": ["wiper"], "summary": "Slider feeding an ADC channel (0..1023) through the wiper terminal."},
+    {"file": "uart_loopback.rhai", "name": "UART Loopback", "bus": "uart", "pins": [], "summary": "Echoes every byte the MCU transmits back to its UART receiver."},
+    {"file": "i2c_eeprom.rhai", "name": "I2C EEPROM 0x50", "bus": "i2c", "address": "0x50", "pins": [], "summary": "24C02-style 256x8 serial EEPROM with an 8-bit word address and auto-increment."},
+    {"file": "spi_echo.rhai", "name": "SPI Echo (+1)", "bus": "spi", "pins": [], "summary": "Minimal full-duplex SPI responder: returns each received byte plus one (mod 256) on MISO."},
+    {"file": "pcf8574.rhai", "name": "PCF8574 I/O 0x20", "bus": "i2c", "address": "0x20", "pins": [], "summary": "8-bit I2C GPIO expander; the LED bar shows the latched output port (view bound to script state)."},
+    {"file": "at24c256.rhai", "name": "AT24C256 EEPROM 0x50", "bus": "i2c", "address": "0x50", "pins": [], "summary": "256-Kbit (32768x8) serial EEPROM with 16-bit addressing, 64-byte page-write wrap, and array-wide read rollover."},
+    {"file": "st7789.rhai", "name": "ST7789 TFT 240x240", "bus": "spi", "display": "240x240", "pins": ["dc", "cs"], "summary": "240x240 SPI TFT: watches D/C and CS, decodes CASET/RASET/RAMWR, streams RGB565 pixels into the framebuffer."},
+    {"file": "ssd1306.rhai", "name": "SSD1306 OLED 128x64", "bus": "i2c", "address": "0x3C", "display": "128x64", "pins": [], "summary": "128x64 monochrome OLED with command/data control bytes and all three memory addressing modes."},
+    {"file": "hd44780_i2c.rhai", "name": "LCD 16x2 I2C (HD44780)", "bus": "i2c", "address": "0x27", "pins": [], "summary": "16x2 character LCD behind a PCF8574 backpack; decodes 4-bit nibbles and renders to a text view."},
+    {"file": "sn74hc595.rhai", "name": "74HC595 Shift Register", "bus": "spi", "pins": ["latch"], "summary": "8-bit serial-in/parallel-out shift register; a rising edge on the latch pin copies the shifted byte to the LED bar."},
+    {"file": "max7219.rhai", "name": "MAX7219 LED Matrix 8x8", "bus": "spi", "display": "8x8", "pins": ["load"], "summary": "8x8 LED matrix driver: 16-bit SPI packets latched on LOAD's rising edge; powers up in shutdown (blank)."},
+    {"file": "lm75.rhai", "name": "LM75 Temp Sensor 0x48", "bus": "i2c", "address": "0x48", "pins": [], "summary": "I2C temperature sensor; a slider sets the temperature, read back as the datasheet 9-bit two-byte format."},
+    {"file": "mpu6050.rhai", "name": "MPU6050 IMU 0x68", "bus": "i2c", "address": "0x68", "pins": [], "summary": "6-axis accel/gyro with a full register file; serves at-rest datasheet values (1 g on Z, WHO_AM_I 0x68) with burst auto-increment."},
+    {"file": "joystick.rhai", "name": "Joystick (5-way + SET/RST)", "bus": "none", "pins": ["u", "d", "l", "r", "set", "rst"], "summary": "5-way navigation joystick plus SET/RST as six active-low drive lines, default-wired to PC0..PC5, with six buttons."}
+  ]
+}

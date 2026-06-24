@@ -1,0 +1,112 @@
+{
+  "how_to_run": {
+    "gui": "Run -> Run Tests",
+    "cli": ["ikide test", "ikide test path/to/project", "ikide test --mcu atmega32"],
+    "discovery": "<workspace>/tests/*.rhai; each file runs against a fresh isolated Bench; exits non-zero on any failure.",
+    "notes": "build(...) compiles a single ik file in-process (target taken from its `target` directive). Multi-file projects: build first, then load_hex(\"build/x.hex\"). Relative paths resolve from the workspace root. spi_mosi()/spi_miso_in()/twi_data()/uart_recv() drain on read; uart_text() is the full accumulated output."
+  },
+  "categories": [
+    {
+      "area": "Program",
+      "functions": [
+        {"signature": "build(path: string)", "direction": "drive", "summary": "Compile an ik source in-process and load it (target taken from its `target` directive)."},
+        {"signature": "load_hex(path: string)", "direction": "drive", "summary": "Load a prebuilt Intel-HEX image (for multi-file projects, build first then load_hex(\"build/x.hex\"))."},
+        {"signature": "load_device(name_or_path: string)", "direction": "drive", "summary": "Attach a breadboard device model by built-in catalog name (e.g. \"at24c256\") or by path to a workspace .rhai file."},
+        {"signature": "reset()", "direction": "control", "summary": "Reset the core, clear captured bus traffic, zero the executed count, and re-apply forced pins."}
+      ]
+    },
+    {
+      "area": "Run",
+      "functions": [
+        {"signature": "step(n: int)", "direction": "control", "summary": "Run n instructions in pump-sized chunks, stopping early on halt or cancel."},
+        {"signature": "step()", "direction": "control", "summary": "Run a single instruction (overload of step with no argument). (source-only)"},
+        {"signature": "step_until_uart(needle: string, max: int) -> bool", "direction": "control", "summary": "Step until the accumulated UART output contains needle or the budget is spent / the core halts; returns whether it was found."},
+        {"signature": "running() -> bool", "direction": "observe", "summary": "Whether the core is still running (not halted)."},
+        {"signature": "cycles() -> int", "direction": "observe", "summary": "Total simulated clock cycles elapsed."},
+        {"signature": "executed() -> int", "direction": "observe", "summary": "Number of instructions executed so far."}
+      ]
+    },
+    {
+      "area": "UART",
+      "functions": [
+        {"signature": "uart_send(s: string)", "direction": "drive", "summary": "Feed a string of bytes into the MCU's UART receive path."},
+        {"signature": "uart_byte(byte: int)", "direction": "drive", "summary": "Feed a single byte into the MCU's UART receive path."},
+        {"signature": "uart_recv() -> string", "direction": "observe", "summary": "Return and drain the UART bytes transmitted by the MCU since the last call."},
+        {"signature": "uart_text() -> string", "direction": "observe", "summary": "Return the full accumulated UART output the MCU has transmitted (non-draining)."},
+        {"signature": "uart_clear()", "direction": "setup", "summary": "Clear both the accumulated and the unread UART output buffers."}
+      ]
+    },
+    {
+      "area": "SPI",
+      "functions": [
+        {"signature": "set_spi_miso(byte: int)", "direction": "drive", "summary": "Set the byte the MCU shifts in on MISO on the next transfer."},
+        {"signature": "spi_mosi() -> array", "direction": "observe", "summary": "Return and drain the bytes (as ints) the MCU shifted out on MOSI."},
+        {"signature": "spi_miso_in() -> array", "direction": "observe", "summary": "Return and drain the bytes (as ints) the MCU shifted in on MISO."}
+      ]
+    },
+    {
+      "area": "I2C/TWI",
+      "functions": [
+        {"signature": "twi_data() -> array", "direction": "observe", "summary": "Return and drain the I2C/TWI data bytes (as ints) seen on the bus. Drive the bus by attaching a device with load_device(...)."}
+      ]
+    },
+    {
+      "area": "ADC",
+      "functions": [
+        {"signature": "set_adc(ch: int, value: int)", "direction": "drive", "summary": "Set the analog value for ADC channel ch (clamped to 0..0xFFFF)."}
+      ]
+    },
+    {
+      "area": "GPIO",
+      "functions": [
+        {"signature": "set_pin(addr: int, bit: int, high: bool)", "direction": "drive", "summary": "Hold a pin's input level (re-asserted each pump); high=true drives it high."},
+        {"signature": "clear_pin(addr: int, bit: int)", "direction": "drive", "summary": "Stop forcing a pin's input level (release the held value)."},
+        {"signature": "pin(addr: int, bit: int) -> bool", "direction": "observe", "summary": "Read whether the given bit of the data byte at addr is set."}
+      ]
+    },
+    {
+      "area": "SRAM/IO",
+      "functions": [
+        {"signature": "poke(addr: int, v: int)", "direction": "drive", "summary": "Write a byte directly into data space (SRAM / I/O register) at addr."},
+        {"signature": "set_reg(i: int, v: int)", "direction": "drive", "summary": "Set general-purpose register r[i] (i in 0..32)."},
+        {"signature": "peek(addr: int) -> int", "direction": "observe", "summary": "Read a byte from data space (SRAM / I/O register) at addr; also used to observe ADC/PORT registers."},
+        {"signature": "reg(i: int) -> int", "direction": "observe", "summary": "Read general-purpose register r[i] (i in 0..32; 0 outside that range)."}
+      ]
+    },
+    {
+      "area": "EEPROM",
+      "functions": [
+        {"signature": "eeprom_write(addr: int, v: int)", "direction": "drive", "summary": "Write a byte into EEPROM at addr (ignored if out of range)."},
+        {"signature": "eeprom_read(addr: int) -> int", "direction": "observe", "summary": "Read a byte from EEPROM at addr (0 if out of range)."}
+      ]
+    },
+    {
+      "area": "Interrupt",
+      "functions": [
+        {"signature": "irq(vector: int)", "direction": "drive", "summary": "Raise any interrupt vector by index (0..256); serviced on the next step if the I flag is set."}
+      ]
+    },
+    {
+      "area": "Core",
+      "functions": [
+        {"signature": "pc() -> int", "direction": "observe", "summary": "Read the program counter."},
+        {"signature": "sp() -> int", "direction": "observe", "summary": "Read the stack pointer."},
+        {"signature": "sreg() -> int", "direction": "observe", "summary": "Read the status register (SREG)."}
+      ]
+    },
+    {
+      "area": "Assert",
+      "functions": [
+        {"signature": "check(name: string, cond: bool) -> bool", "direction": "assert", "summary": "Record a named PASS/FAIL check; passes when cond is true."},
+        {"signature": "check_eq(name: string, got: int, want: int) -> bool", "direction": "assert", "summary": "Record a named check that got equals want, with an (expected, got) detail on failure."},
+        {"signature": "check_contains(name: string, hay: string, needle: string) -> bool", "direction": "assert", "summary": "Record a named check that hay contains needle."},
+        {"signature": "assert(cond: bool, msg: string)", "direction": "assert", "summary": "Abort the test with a runtime error \"assertion failed: msg\" when cond is false."},
+        {"signature": "log(msg: string)", "direction": "assert", "summary": "Append a free-form log line to the test report."}
+      ]
+    }
+  ],
+  "examples": [
+    "// tests/blinky.rhai — assert the program toggles PORTB0\nbuild(\"blinky.ik\");\nstep(100000);\ncheck(\"PB0 driven high\", pin(0x25, 0));   // 0x25 = PORTB on the atmega328p\n",
+    "// tests/spi.rhai\nbuild(\"driver.ik\");\nload_device(\"spi_echo\");                // a shipped device, by name (or a path)\nset_adc(0, 512);                        // an analog input on ADC channel 0\nstep_until_uart(\"ready\", 2000000);\ncheck_contains(\"greeting\", uart_text(), \"ready\");\ncheck(\"MCU shifted out 0x41\", spi_mosi().contains(0x41));\n"
+  ]
+}

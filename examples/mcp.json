@@ -1,0 +1,18 @@
+{
+  "//": "Example MCP client config. Point your agent/host at this server.",
+  "//2": "The server is a compiled Rust binary. Build it once with 'make build' first.",
+  "//3": "Replace command with the absolute path to your target/release/ikmcp binary.",
+  "mcpServers": {
+    "ikmcp": {
+      "command": "/ABSOLUTE/PATH/TO/ikmcp/target/release/ikmcp",
+      "args": [],
+      "cwd": "/ABSOLUTE/PATH/TO/ikmcp",
+      "env": {
+        "//IKIDE_ROOT": "Optional: override the IDE checkout (defaults to the vendored tools/ikide submodule).",
+        "//IK8B_ROOT": "Optional: override the compiler checkout (defaults to <ikide>/tools/ik8b).",
+        "//IK8B_BIN": "Optional: path to a prebuilt ik8b binary.",
+        "//IKIDE_BIN": "Optional: path to a prebuilt ikide binary (for the test runner)."
+      }
+    }
+  }
+}
