@@ -24,6 +24,7 @@ build: deps
 # Smoke-test end to end: protocol + language tools + IDE tools + live runner.
 test:
 	python3 tests/smoke.py
+	python3 tests/test_all_features.py
 
 # Start the server on stdio (normally a client spawns it).
 run:
