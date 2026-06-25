@@ -114,7 +114,7 @@ impl Server {
         out
     }
 
-    fn handle_method(&self, paths: &Paths, method: &str, params: serde_json::Value) -> Result<serde_json::Value, (i32, String)> {
+    pub fn handle_method(&self, paths: &Paths, method: &str, params: serde_json::Value) -> Result<serde_json::Value, (i32, String)> {
         match method {
             "initialize" => {
                 let client_ver = params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or("2024-11-05");
