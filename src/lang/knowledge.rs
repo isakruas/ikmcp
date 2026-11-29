@@ -37,10 +37,12 @@ Compound stores combine an op with the store:
 
 ## Program shape
 - Entry point is `@main`. Every program needs `target <device>` at top level.
-- Top level holds: `import`, `target`, `const`, function decls, `isr` decls,
-  and `? target == <dev> { ... }` compile-time blocks.
+- Top level holds: `import`, `target`, `boot <addr>`, `const`, file-scope
+  `ram`/`flash` variables, function decls, `isr` decls, and
+  `? target == <dev> { ... }` compile-time blocks.
 - Functions: `@name($a: u8, $b: u16) -> u16 { ... }`. Call with `@name(1, 2)`.
-- Indirect call through a function pointer variable: `@$fp(args)`.
+- Indirect call through a function pointer variable: `@$fp(args)`; through an
+  element of a function-pointer array: `@$table[i](args)`.
 
 ## Minimal program (blink PB5)
     target atmega328p
@@ -70,20 +72,35 @@ numeric. Aggregate/typed forms: arrays `T[N]`, pointers `ptr <space> T`,
 strings `str ram` / `str flash`, function pointers `fn(T,...) -> T`.
 
 ## Memory spaces are part of the type system
-Trained space keyword leads a declaration: `ram` | `eeprom` | `flash`.
+The space keyword leads a declaration: `ram` | `eeprom` | `flash`.
     ram  mut  $x: u8 = 0          # mutable SRAM scalar
     ram  imut $k: u8 = 5          # immutable
     flash str $msg = "hi"         # string in flash
     ram  ptr u8 $p = &$x          # pointer (the pointer lives in SRAM;
                                   #   the space names where it points)
-Pointers: `&x` takes an address, `*p` dereferences.
+Pointers: `&x` takes an address, `*p` dereferences. Pointer arithmetic counts
+ELEMENTS of the pointee type: on a `ptr ram u16`, `$p + 1` is 2 bytes further
+(same as `$a[1]`).
+
+File-scope variables (outside any function) are one static object shared by
+every function and ISR:
+    ram mut   $ticks: u16 = 0           # written by an ISR, read by @main
+    flash imut $gamma: u8[4] = 0x40
+Only `ram` and `flash` (no `eeprom`, no `str`) at file scope; the initializer
+must be a compile-time constant or `&@function`; every read/write is a real
+memory access (like a C `volatile`).
+
+`eeprom` variables (inside functions) are static: the initializer is the value
+programmed with the chip (the `.eep` image written next to the HEX), and
+running the declaration stores nothing.
 
 ## Control flow
 - `? cond { ... }` / `? cond { ... } : { ... }`  — runtime if / if-else.
 - `loop * { ... }`                               — infinite loop.
 - `loop A..B -> $i { ... }`                      — range loop, $i from A to B.
 - `switch expr { v -> { } ... * -> { } }`        — switch with `*` default.
-- `return [expr]`.
+- `return [expr]` — the value must start on the same line as `return`; a bare
+  `return` followed by a newline returns no value.
 
 ## Interrupts
 `isr <vector_name> { ... }` binds an ISR to a device vector; the backend emits
@@ -109,9 +126,11 @@ Use `ik_intrinsics` for full signatures.
 
 ## Lexical
 - Comments start with `#` to end of line.
-- Numbers: decimal `123`, hex `0x1F`, fixed-point `1.5`.
-- Identifiers may contain `/` and `.` (so module paths like `std/gpio` lex as
-  one identifier).
+- Numbers: decimal `123`, hex `0x1F`, fixed-point `1.5`. A literal never
+  carries a sign: `-5` is unary minus on `5`, and `$a -5` is a subtraction.
+- Bare names may contain `/` and `.` (so module paths like `std/gpio` lex as
+  one identifier). After a sigil (`$ @ %`) they end the name: `$x/2` is a
+  division and `$lo..$hi` a range.
 
 ## Gotchas — verified against the compiler (trust this over the reference docs)
 Operators
@@ -126,8 +145,10 @@ Numbers & types
 - **Integer arithmetic WRAPS (mod 2^n), it does not saturate**, with no
   automatic promotion: `u8 + u8` stays `u8` (200 + 100 -> 44, not 255). Use
   `u16` / `i16` when you need the range; truncate deliberately with `& 0xFF`.
-- **Mixed-width assignment truncates silently** (assigning a `u16` to a `u8`
-  keeps the low byte, no error). Be explicit about widths.
+- **Mixed-width assignment truncates** (assigning a `u16` to a `u8` keeps the
+  low byte). The compiler accepts it with a `Warning: implicit narrowing from
+  u16 to u8 ...`; state the intent with a typed declaration, a mask `& 0xFF`
+  or a division `/ 256` to silence it.
 - **No floating point.** `f32` / `float` do not exist. `r8` / `r16` are
   fixed-point reals (a literal like `1.5` lowers to fixed-point).
 - **Number literals are decimal or `0x` hex only** — there is no `0b` binary.
@@ -146,11 +167,18 @@ Control flow
   isolated; `*` is the default. There is no fallthrough and no `break` needed.
 
 Declarations
-- **No top-level variables.** `ram mut` / `ram imut` are statements *inside a
-  function*; they are rejected at top level. Share state across functions/ISRs
-  by aliasing a fixed SRAM address with `const %NAME: u16 = <addr>` (the idiom
-  the IDE examples use), or pass pointers. Top level holds only `target`,
-  `import`, `const`, function, and `isr` declarations.
+- **File-scope variables: `ram` and `flash` only.** `ram mut $x: u8 = 0` at top
+  level is shared by all functions and ISRs; `eeprom` and `str` declarations
+  are rejected at file scope (declare them inside a function). The initializer
+  must be a compile-time constant (literal, negated literal, value `const`) or
+  `&@function`. A local or parameter cannot reuse a file-scope name.
+- **Pointer arithmetic is element-scaled**, like indexing: `*($p + $k)` on a
+  `ptr ram u16` reads element `$k`. Code that multiplied the offset by the
+  element size (written for releases that scaled in bytes) now skips elements.
+- **An effect-free infinite loop is optimized to a self-jump**, which the
+  simulator reports as a halt when interrupts are disabled. Give a busy loop an
+  observable effect (a hardware-register or file-scope store) if a test needs
+  it to keep executing.
 - **Assignment source is on the LEFT.** `$a -> $b` copies `$a` into `$b`.
 "#;
 
@@ -161,7 +189,7 @@ pub const INTRINSICS: &str = r#"[
   {"signature": "@wdr()", "summary": "Reset (kick) the watchdog timer."},
   {"signature": "@sleep()", "summary": "Enter the sleep mode selected in the sleep-control register."},
   {"signature": "@break()", "summary": "On-chip debug breakpoint; acts as NOP with no debugger attached."},
-  {"signature": "@burn($cycles)", "summary": "Calibrated busy-wait of $cycles CPU cycles (unrolled if constant, counted loop if runtime). The primitive std/delay is built on."},
+  {"signature": "@burn($n)", "summary": "Busy-wait. A LITERAL $n burns exactly $n CPU cycles. Any other operand (variable, expression) runs $n iterations of a 4-cycle loop (4*$n cycles), also when the optimizer folds it to a constant. std/delay is built on the iteration form."},
   {"signature": "@swap($reg)", "summary": "SWAP nibbles of a LITERAL register index (0-31)."},
   {"signature": "@movw($rd, $rr)", "summary": "16-bit register-pair move; both args are LITERAL register indices (0-31)."},
   {"signature": "@mul($rd, $rr)", "summary": "Hardware MUL of two LITERAL registers (result in R1:R0). Requires a hardware multiplier (rejected on AVRrc)."},

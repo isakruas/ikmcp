@@ -327,15 +327,16 @@ pub fn register(s: &mut Server) {
     // ik_compile
     s.register_tool(
         "ik_compile",
-        "Compile ik source (inline `source` or a `path`) with the real ik8b compiler. Returns success, diagnostics, and the Intel HEX (emit=hex) or SSA IR (emit=ir) artifact. `import std/...` resolves automatically. Use this to VERIFY any ik code you generate.",
+        "Compile ik source (inline `source` or a `path`) with the real ik8b compiler. Returns success, diagnostics, and the artifact: Intel HEX (emit=hex, plus `eeprom_artifact` = the .eep EEPROM image when the program has initialized `eeprom` variables), the optimized SSA IR (emit=ir) or the AVR assembly listing (emit=asm). `opt_level` selects -O0..-O3 (default 2). `import std/...` resolves automatically. Use this to VERIFY any ik code you generate.",
         serde_json::json!({
             "type": "object",
             "properties": {
                 "source": { "type": "string", "description": "Inline ik source code." },
                 "path": { "type": "string", "description": "Path to an .ik file (relative to the toolchain root or absolute)." },
                 "target": { "type": "string", "description": "Device for `target <x>`; prepended only if the source omits one." },
-                "emit": { "type": "string", "enum": ["hex", "ir"], "default": "hex" },
-                "report": { "type": "boolean", "default": false }
+                "emit": { "type": "string", "enum": ["hex", "ir", "asm"], "default": "hex" },
+                "report": { "type": "boolean", "default": false },
+                "opt_level": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Optimization level (-O0..-O3); the compiler default is 2. 3 favours speed over size." }
             }
         }),
         |paths, args| {
@@ -344,7 +345,8 @@ pub fn register(s: &mut Server) {
             let target = args.get("target").and_then(|x| x.as_str());
             let emit = args.get("emit").and_then(|x| x.as_str()).unwrap_or("hex");
             let report = args.get("report").and_then(|x| x.as_bool()).unwrap_or(false);
-            T::compile_source(paths, source, path, target, emit, report)
+            let opt_level = args.get("opt_level").and_then(|x| x.as_u64());
+            T::compile_source(paths, source, path, target, emit, report, opt_level)
         },
     );
 
@@ -364,7 +366,7 @@ pub fn register(s: &mut Server) {
             let source = args.get("source").and_then(|x| x.as_str());
             let path = args.get("path").and_then(|x| x.as_str());
             let target = args.get("target").and_then(|x| x.as_str());
-            let res = T::compile_source(paths, source, path, target, "hex", false)?;
+            let res = T::compile_source(paths, source, path, target, "hex", false, None)?;
             Ok(serde_json::json!({
                 "ok": res["ok"],
                 "returncode": res["returncode"],
@@ -378,7 +380,7 @@ pub fn register(s: &mut Server) {
     // ik_simulate
     s.register_tool(
         "ik_simulate",
-        "Run code on the ik8bvm AVR core simulator. Provide ik `source`/`path` (compiled then run with the source's own target), OR a `hex_path` + `mcu`. Returns the register/PC/SP/SREG dump, any --peek bytes, and an optional instruction trace. Interrupts can be injected for testing.",
+        "Run code on the ik8bvm AVR core simulator. Provide ik `source`/`path` (compiled then run with the source's own target; the program's EEPROM image is loaded), OR a `hex_path` + `mcu` (optionally `eeprom_path` to a .eep image and `poke` presets). Returns the register/PC/SP/SREG dump, the --peek bytes, a `summary` (instructions, cycles, min_sp = lowest stack pointer in hex mode, r16, did_not_halt), and an optional instruction trace. Interrupts can be injected for testing.",
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -390,8 +392,14 @@ pub fn register(s: &mut Server) {
                 "trace": { "type": "boolean", "default": false },
                 "dump": { "type": "boolean", "default": true },
                 "limit": { "type": "integer" },
-                "peek": { "type": "string" },
-                "peek_len": { "type": "integer" },
+                "peek": {
+                    "description": "Data address(es) to print at exit (hex `0x..` or decimal); a string or an array of strings.",
+                    "oneOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" } } ]
+                },
+                "peek_len": { "type": "integer", "description": "Bytes printed for each peek address (default 1)." },
+                "poke": { "type": "array", "items": { "type": "string" }, "description": "hex_path mode: `ADDR=VAL` data bytes preset before running." },
+                "eeprom_path": { "type": "string", "description": "hex_path mode: .eep EEPROM image to load before running." },
+                "opt_level": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Source mode: optimization level (-O0..-O3, default 2)." },
                 "irq": { "type": "array", "items": { "type": "integer" } },
                 "irq_at": { "type": "array", "items": { "type": "string" } },
                 "irq_every": { "type": "array", "items": { "type": "string" } }
@@ -406,12 +414,27 @@ pub fn register(s: &mut Server) {
             let trace = args.get("trace").and_then(|x| x.as_bool()).unwrap_or(false);
             let dump = args.get("dump").and_then(|x| x.as_bool()).unwrap_or(true);
             let limit = args.get("limit").and_then(|x| x.as_u64());
-            let peek = args.get("peek").and_then(|x| x.as_str());
-            let peek_len = args.get("peek_len").and_then(|x| x.as_u64());
-            let irq = args.get("irq").and_then(|x| x.as_array()).map(|arr| arr.iter().filter_map(|x| x.as_u64()).collect());
-            let irq_at = args.get("irq_at").and_then(|x| x.as_array()).map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect());
-            let irq_every = args.get("irq_every").and_then(|x| x.as_array()).map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect());
-            T::simulate(paths, source, path, hex_path, target, mcu, trace, dump, limit, peek, peek_len, irq, irq_at, irq_every)
+            let strs = |key: &str| -> Vec<String> {
+                match args.get(key) {
+                    Some(serde_json::Value::String(s)) => vec![s.clone()],
+                    Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+                    _ => Vec::new(),
+                }
+            };
+            let opts = T::SimOptions {
+                trace,
+                dump,
+                limit,
+                peek: strs("peek"),
+                peek_len: args.get("peek_len").and_then(|x| x.as_u64()),
+                poke: strs("poke"),
+                eeprom_path: args.get("eeprom_path").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                opt_level: args.get("opt_level").and_then(|x| x.as_u64()),
+                irq: args.get("irq").and_then(|x| x.as_array()).map(|arr| arr.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default(),
+                irq_at: strs("irq_at"),
+                irq_every: strs("irq_every"),
+            };
+            T::simulate(paths, source, path, hex_path, target, mcu, opts)
         },
     );
 

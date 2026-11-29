@@ -15,26 +15,41 @@ to reason about generated AVR code.
 2. **Parse** (`src/parser.rs`) → AST (`ASTNode`). The mandatory top-level
    `target <device>` selects the device; the parser exposes `active_target` and
    an optional `boot_origin`. Errors: `Syntax Error: …`.
-3. **Lower AST → SSA** (`src/codegen/build_ast.rs`, building on
-   `builder.rs`/`function.rs`/`types.rs`). Only functions reachable from `@main`
-   plus all ISR bodies are lowered (`pipeline::reachable_functions`); `--emit ir`
-   lowers everything when there is no `@main`.
-4. **Optimize SSA** (`opt.rs`) — per-function constant folding, copy/trivial-phi
-   propagation, dead-code elimination, run to a fixpoint.
-5. **Register allocation** (`regalloc.rs` + `coloring.rs` + `spill.rs`) —
-   graph-coloring with spill.
-6. **AVR instruction selection / emit** (`emit_avr.rs`, helpers in `emitter.rs`)
-   → a stream of symbolic `Pass1Inst` per function.
-7. **Assemble** (`assembler.rs`) — peephole, label resolution, branch
-   relaxation, then Intel HEX (`generate_intel_hex`).
+3. **Lower AST → SSA** (`build_ast.rs`, on `builder.rs`/`function.rs`/
+   `types.rs`). Every function is lowered with its parameters as entry-block
+   parameters; file-scope variables get fixed SRAM homes (or flash data).
+4. **Whole-program mid-end** (`mid.rs::run_program`, cleanup in `opt.rs`) —
+   per-function scalar cleanup, bottom-up inlining, then the loop optimizer on
+   what remains; functions left without callers are dropped. The pass set
+   depends on the optimization level (`-O0`..`-O3`, default `-O2`; §8).
+5. **Instruction selection** (`isel.rs`) → machine IR (`mir.rs`) over virtual
+   registers, followed by machine-level rewrites (`mopt.rs`).
+6. **Register allocation** (`mra.rs`) over machine IR.
+7. **Finishing** (`mfin.rs`) — apply the coloring, expand pseudo instructions,
+   insert exactly the saves each function needs (prologue/epilogue, ISR frame,
+   Y frame), run the machine peephole optimizer (`mpeep.rs`) and lay out
+   branches. Runtime routines (division, software multiply, Q8.8 helpers) come
+   from `mrt.rs`, emitted once and only when called.
+8. **Assemble** (`assembler.rs`) — label resolution, branch relaxation, then
+   Intel HEX (`generate_intel_hex`, `generate_intel_hex_at` for a `boot` origin,
+   `generate_intel_hex_bytes` for the EEPROM image).
 
-`pipeline.rs` orchestrates: reset state, validate interrupt vectors, emit the
-startup/vector table, compute the reachable set, lower + optimize each function,
-lay out SRAM/EEPROM/flash strings, emit every reachable function (plus ISRs),
-**fold identical functions (ICF)**, emit the fixed-point runtime if used, append
-flash data, then validate hardware-constant aliases and check the SRAM budget
-(needs ≥32 B headroom for the call stack). `main.rs` writes the HEX and can
-hand it straight to the embedded ik8bvm simulator (`run`/`--simulate`).
+`backend.rs` drives stages 5–7 over the whole program: functions are compiled
+callees first, each publishes exactly which registers it overwrites, and
+callers keep values in any other register across the call without
+save/restore (§4). `pipeline.rs` orchestrates the rest: reset state, validate
+interrupt vectors, emit the startup/vector table, lay out SRAM/EEPROM/flash
+data, **fold identical functions (ICF)**, append flash data, then validate
+hardware-constant aliases and the SRAM budget (≥32 B headroom for the call
+stack). `CodeGenerator::listing` holds the assembly listing printed by
+`--emit asm`; `CodeGenerator::eeprom_image` holds the initial EEPROM bytes
+written to the `.eep` file next to the HEX.
+
+Translation validation: with `IK8B_TV=1` the mid-end runs the program through
+the SSA interpreter (`interp.rs`) before optimization and after every pass, and
+compares the sequence of hardware-register writes; a difference names the pass
+and function that changed behaviour. `IK8B_SKIP=pass,...` disables individual
+mid-end passes.
 
 The model lives in `model.rs`: `TargetCore` (`Generic`, `AVRe`, `AVRePlus`,
 `AVRrc`, `AVRxm`, `AVRxt`), `Pass1Inst` (the symbolic instruction enum), and
@@ -88,78 +103,55 @@ access); `call NAME(args)` / `call_indirect vPtr(args)`; and the terminators
 
 ## 3. Register allocation
 
-`regalloc.rs` bridges SSA to the coloring engine; `coloring.rs` is a
-target-independent **Chaitin–Briggs optimistic graph coloring** with
-**Briggs-style conservative move coalescing** and Chaitin cost/degree spill
-selection; `spill.rs` does the spill rewrite.
+`mra.rs` allocates registers on the machine IR. Byte-precise liveness feeds a
+**Chaitin–Briggs graph-coloring allocator with conservative coalescing and
+affinity-biased selection**.
 
-* One interference node per SSA value, **width 1** (8-bit) or **width 2** (a
-  16-bit register pair). A width-2 node must be **even-aligned** (`c` even,
-  `c` and `c+1` both in its class) — the allocator reasons at byte granularity.
-* **Move coalescing** destructs out-of-SSA: each block parameter is copy-related
-  to the value each predecessor passes for it; coalescing deletes the copy.
-* **Allocatable pool** (`emit_avr.rs`, `ALLOC_POOL`): `r2–r15, r18–r25`. On the
-  reduced core (`ALLOC_POOL_RC`): `r18–r28`.
-* **Reserved (never allocated):** `r0`/`r1` (`r1` is the zero register),
-  `r16`/`r17` (`SCR_LO`/`SCR_HI` immediate/store scratch and the 5th-arg slot),
-  and `r26–r31` = X (`r26:r27`), Y (`r28:r29`), Z (`r30:r31`) addressing/mul/div
-  scratch.
-* **Call constraint:** any value live across a call is constrained to the
-  callee-saved class (`CALLEE_SAVED` = `r2–r15`; `CALLEE_SAVED_RC` = `r26,r27,r28`)
-  so the call's caller-saved clobber cannot destroy it.
-* **Div/Rem constraint:** the quotient materializes in the dividend's register,
-  so the result is forced to a different register from the divisor.
-
-**Spilling** (`spill.rs`, "spill everywhere"): each uncolorable value gets a
-fresh RAM stack slot — store right after its def, reload into a short-lived value
-before each use (via `load_slot`/`store_slot`). The reloads color trivially, so
-re-running allocation converges. Spill slots are created in sorted order for
-reproducible layout. Spilled entry parameters keep their parameter (to receive
-the ABI register) and are stored to their slot at function entry.
+* An allocation **unit** is a physical register, a physical even-aligned pair,
+  or a virtual register (8-bit `Byte` or 16-bit `Word`; a `Word` always gets an
+  even-aligned adjacent pair).
+* Each unit carries the set of physical registers it may use, derived from the
+  instructions that touch it (immediate operations need r16–r31, pointers need
+  X/Y/Z, …) and from the physical registers live or clobbered while it is
+  alive. Call clobbers, fixed-register instructions and the calling convention
+  are all expressed this way.
+* **Constants are rematerialized** instead of spilled.
+* Locals and spill slots live at a **fixed SRAM address** in a non-reentrant
+  function, or at an offset from the **frame pointer Y** in a reentrant one
+  (`SlotLoc::Static` / `SlotLoc::Frame` in `isel.rs`).
+* `r1` is the zero register on cores that have r0–r15; the reduced `AVRrc` core
+  has no r0–r15.
 
 ---
 
 ## 4. Calling convention / ABI
 
-Uniform for `u8/i8/u16/i16/ptr` — only width differs. **Argument _i_ occupies
-`r(24 − 2·i)`** as its low byte (a 16-bit/ptr arg also uses `+1`):
+**Argument registers** (`isel.rs::ARG_REGS`): argument *i* has its low byte in
+`r24`, `r22`, `r20`, `r18`, `r16` (a 16-bit/pointer argument also uses the next
+register). Cores with r0–r15 use five register arguments, `AVRrc` four. Further
+arguments are **pushed on the stack** by the caller in reverse order, high byte
+first, and the callee reads them in ascending byte order above the return
+address. **Return value:** `r24` / `r24:r25`.
 
-| Arg | 8-bit reg | 16-bit pair |
-| :-- | :-- | :-- |
-| 0 | r24 | r24:r25 |
-| 1 | r22 | r22:r23 |
-| 2 | r20 | r20:r21 |
-| 3 | r18 | r18:r19 |
-| 4 | r16 | r16:r17 (the reserved scratch pair) |
+Which registers a call preserves depends on the callee's convention
+(`mfin.rs::Conv`):
 
-This matches avr-gcc's r25-descending scheme but is truncated. The descending
-pairs stop at an `abi_floor` of **16** (normal) / **18** (AVRrc); args below the
-floor are **stack-passed**: the caller pushes them in reverse (high byte first)
-above the return address, and the callee reads them ascending with `LD Rd, Z+`
-after pointing Z above the frame. The caller drops them post-call by popping the
-pushed bytes into a junk register.
+* **`Main`** (`@main`) — never returns, saves nothing.
+* **`Precise`** (the default, whole-program convention) — the function saves
+  nothing; every caller knows exactly which registers it overwrites and keeps
+  its own values in the others across the call.
+* **`Standard`** — for functions that can be re-entered: recursive functions,
+  functions whose address is taken (called through `@$fp(...)`), and code
+  shared between `@main` and an interrupt. `r2`–`r15` and `Y` are preserved,
+  the rest is call-clobbered (`isel.rs::std_clobbers`: r18–r27, r30, r31, the
+  scratch register, and r16/r17 where they are an argument slot). A reentrant
+  function that owns memory gets a **stack frame addressed through Y**.
+* **`Isr`** — preserves every register it touches, plus SREG.
 
-* **Return value:** `r24` (low) / `r24:r25` for 16-bit/ptr.
-* **Callee-saved** (preserved across calls, pushed in the prologue only if the
-  function uses them): `r2–r15` (`r26,r27,r28` on AVRrc). `@main` skips all
-  callee-saved push/pop.
-* **Caller-saved / scratch:** `r18–r25` plus `r0`, `r1`, `r16`, `r17`, X/Y/Z.
-* **No frame pointer.** Y (`r28:r29`) is plain scratch. Locals, arrays, and spill
-  slots get **fixed absolute SRAM addresses** at compile time and are addressed
-  by absolute address (LDS/STS), not `Y+q`. The hardware SP is used only for call
-  return addresses and stack-passed args/spills — it is **not** decremented to
-  carve a frame.
-* **Prologue (non-RC):** `CLR R1` (`EOR r1,r1`, keeps the `r1 == 0` invariant)
-  then `PUSH` each used callee-saved register. **Epilogue:** `POP` them in
-  reverse, then `RET` (`0x9508`).
-* **Zero register:** `r1 == 0` on classic cores; relied on by codegen. AVRrc has
-  no `r1` and skips the clear.
-
-**Direct vs indirect calls.** `@name(...)` lowers to a symbolic `RCallL`
-(relative `RCALL`), relaxed to `CALL` if out of range, and tail-call-optimized
-to `RJMP` when immediately followed by `RET`. `@$fp(...)` loads the
-function-pointer value into **Z (`r30:r31`)** (`movw_or_pair(30, …)`) then emits
-**`ICALL` (`0x9509`)**. Function pointers are 16-bit **word** addresses.
+**Direct vs indirect calls.** `@name(...)` is a relative `RCALL`, relaxed to
+`CALL` when out of range, and a tail call becomes a jump. `@$fp(...)` and
+`@$table[i](...)` move the function pointer to **Z (`r30:r31`)** and emit
+**`ICALL`**. Function pointers are 16-bit **word** addresses.
 
 ---
 
@@ -178,22 +170,9 @@ else a fixed 2-word `JMP` (`JmpAbsL`, never relaxed so the stride stays fixed).
 `__start` does SP init (`LDI`/`OUT SPL`,`SPH`), zeroes SRAM (leaving `r1 == 0`),
 `RCALL @main`, then `0xFFFF` (halt).
 
-**ISR prologue** (non-RC, when the ISR has real work):
-
-```
-PUSH R0          ; 0x920F
-IN   R0, SREG    ; 0xB60F  (SREG = I/O 0x3F)
-PUSH R0          ; 0x920F  (saved SREG)
-PUSH R1          ; 0x921F
-CLR  R1          ; 0x2411
-; then PUSH each saved reg ascending
-```
-
-The saved set is every register the allocator used (pairs counted as both bytes)
-**plus the fixed scratch set `[16,17,26,27,28,29,30,31]`**. **Epilogue:** pop the
-saved set in reverse, then `POP R1; POP R0 → OUT SREG,R0; POP R0`, then **`RETI`
-(`0x9518`)**. On AVRrc, SREG is staged through R16 instead of r0/r1. A **trivial
-ISR with no body** saves nothing and emits just the label + `RETI`.
+**ISR frame**: an ISR uses the `Isr` convention (§4): it saves SREG and every
+register its body (including the callees it uses) overwrites, and returns with
+**`RETI` (`0x9518`)**. An ISR with no body emits just the label and `RETI`.
 
 ---
 
@@ -223,7 +202,7 @@ hardware multiplier (`Memory Error`).
 
 ## 7. Intrinsics lowering
 
-One line each (from `emit_intrinsic_call`; register operands are literal numbers):
+One line each (from `isel.rs::lower_intrinsic`; register operands are literal numbers):
 
 * **`@nop`** → `0x0000`; **`@cli`** → `0x94F8`; **`@sei`** → `0x9478`;
   **`@sleep`** → `0x9588`; **`@wdr`** → `0x95A8`; **`@break`** → `0x9598`.
@@ -236,9 +215,13 @@ One line each (from `emit_intrinsic_call`; register operands are literal numbers
 * **`@spm(spmcsr, cmd, zaddr, word)`** → polls SPMCSR bit0 (SPMEN), writes `cmd`,
   then `SPM` (`0x95E8`); saves/restores r18,r19,r0,r1,r30,r31. Rejects
   `spmcsr == 0` (NVMCTRL parts) and non-SPM cores.
-* **`@burn(n)`** — **constant** `n`: a cycle-accurate delay (`sbiw/brne` chunks,
-  a `dec/brne` byte loop, then `rjmp .+0`/`nop` padding for the ≤6-cycle
-  remainder); **runtime** (register) `n`: a decrement-to-zero loop on the value.
+* **`@burn(n)`** — the form is chosen by the **source** operand. A **literal**
+  `n` is a cycle count: a cycle-accurate delay (`sbiw/brne` chunks, a
+  `dec/brne` byte loop, then `rjmp .+0`/`nop` padding). **Any other operand** is
+  an iteration count of a loop of exactly 4 cycles per iteration (16-bit:
+  `sbiw/brne` on Z; 8-bit: `dec/brne`), also when the optimizer folds the
+  operand to a constant (it is lowered to the internal `@burn_loop` before any
+  pass runs). `std/delay` relies on the iteration form.
 * **`@swtch(old_sp_ptr, new_sp)`** — cooperative context switch: pushes
   callee-saved `r2..r15`, pushes a resume word-address, stores the current SP
   through Z=`old_sp_ptr`, loads SP from `new_sp`, then `RET` (`0x9508`) into the
@@ -249,36 +232,47 @@ One line each (from `emit_intrinsic_call`; register operands are literal numbers
 
 ## 8. Optimization passes
 
-**SSA mid-end** (`opt.rs`), per function, to a fixpoint (≤32 rounds): constant
-folding (`Add Sub Mul Div Rem And Or Xor Shl Shr`, unary, `icmp`, with
-result-type wrapping via `fit`), copy/trivial-phi propagation (a block parameter
-whose incoming args are all identical collapses to that value), and dead-code
-elimination with block-parameter cleanup (the function is rebuilt in
-reverse-postorder keeping only reachable blocks, side-effecting/needed
-instructions, and live block parameters; dropped parameters lose their matching
-predecessor args). Loads/stores/calls/hw-reads have side effects and are never
-DCE'd.
+Selected with `-O0`..`-O3` (default `-O2`; `mid.rs::OPT_LEVEL`):
 
-**Symbolic-stream peephole** (`assembler.rs`, to a fixpoint): redundant `RJMP`
-to the next label (except `__start`); `STS;LDS` / `OUT;IN` / `STD;LDD` to the
-same address+register collapsed (to a `MOV` if registers differ); tail-call
-`RCALL;RET` → `RJMP`; `MOV Rd,Rd` removed; dead double-`LDI` to the same
-register removed. Plus **identical-code folding** in `pipeline.rs`: functions
-whose emitted bodies are byte-identical (modulo their own labels) are merged and
-callers redirected.
+* **-O0** — SSA cleanup only (`opt.rs`: constant folding, copy and trivial
+  block-parameter propagation, dead-code and unreachable-block removal).
+* **-O1** — adds the inliner (functions called once, small functions) and the
+  loop optimizer. In `mid.rs`' words: "-O1 runs promotion, rotation,
+  induction-variable optimization, narrowing, invariant motion and increment
+  sinking (with the inliner, path threading and the scalar cleanup)". The
+  passes: `instcombine` (algebraic identities, constant-branch folding,
+  narrowing of 16-bit arithmetic whose upper byte is never observed), `gvn`
+  (dominator-scoped value numbering), `rotate_loops` (while → guarded
+  do-while), `strength_reduce` (induction variables; counted loops become
+  `dec`/`brne` down-counters or one-byte counters), `narrow_phis`, `licm`.
+* **-O2** — adds constant hoisting and larger threading budgets.
+* **-O3** — adds loop unrolling and a larger inliner (favours speed over size).
+
+Machine level, at every level: `mopt.rs` rewrites on virtual registers before
+allocation (e.g. a branch on bit 0 of `x` after `x >> 1` becomes a branch on
+carry), and `mpeep.rs` runs a peephole optimizer on allocated code whose
+rewrites are justified by exact register and flag liveness. `pipeline.rs`
+folds functions whose emitted bodies are identical (modulo their own labels).
+
+Every read and write of a file-scope variable, an EEPROM variable or a
+hardware register is performed as written (the guarantee C gives a `volatile`
+object); the optimizer does not keep such a value in a register across
+statements.
 
 ---
 
 ## 9. Memory spaces & storage
 
-Pointer loads/stores route through **Z (`r30:r31`)** (`emit_load`/`emit_store`):
+Instruction selection turns address computations into AVR addressing modes
+(`X`, `Y`, `Z`, displacement and post-increment forms) and keeps a value in a
+register only when a consumer needs one:
 
-* **RAM:** `LD Rd,Z` (`0x8000`) / `ST Z,Rr` (`0x8200`), `LD Z+`/`ST Z+` for the
-  low byte of a pair; stored values pass through `r16(:r17)` first. **Named
-  hardware registers / `%const`** (`hw_read`/`hw_write`) instead use `IN`/`OUT`
-  when the address is in the I/O window, else `LDS`/`STS` (2-word). I/O window is
-  data `0x20–0x5F` on classic cores (`IN`/`OUT` after `−0x20`), `0x00–0x3F` on
-  AVRrc/AVRxt/AVRxm. AVRrc has no `LDS`/`STS`, so higher addresses go through Z.
+* **RAM:** `LD`/`ST` through X/Y/Z, `LDD`/`STD` with displacement, or
+  `LDS`/`STS` for a fixed address. **Named hardware registers / `%const`**
+  (`hw_read`/`hw_write`) use `IN`/`OUT` (and `SBI`/`CBI` for a single-bit
+  read-modify-write) when the address is in the I/O window, else `LDS`/`STS`.
+  The I/O window is data `0x20–0x5F` on classic cores, `0x00–0x3F` on
+  AVRrc/AVRxt/AVRxm. AVRrc has no `LDD`/`STD`.
 * **Flash** (read-only): `LPM Rd,Z` (`0x9004`), `LPM Z+`/`LPM Z` for a pair.
   Flash pointers/string handles use the **byte address = word_addr·2**
   (`FlashAddr16` doubles it; `FnAddr16` keeps the word address for ICALL/RET).
@@ -327,6 +321,7 @@ The parser (`parser.rs`) outputs an AST consisting of top-level declarations (`A
 * `Const { name: String, ty: String, value: i32 }`: A constant register or value declaration (e.g., `const %PORTB: u16 = 0x25`).
 * `Func { name: String, params: Vec<(String, String)>, ret_ty: String, body: Vec<Stmt> }`: Subroutine declaration with parameters, return type, and body.
 * `Isr { vector: String, body: Vec<Stmt> }`: Interrupt service routine bound to a device vector.
+* `Global { decl: Stmt, line: usize }`: A file-scope variable (`ram`/`flash` declaration outside any function); `decl` is a `Stmt::VarDecl`.
 
 ### Statements (`Stmt`)
 * `VarDecl { name: String, ty: String, expr: Expr, is_mut: bool }`: Variable declaration (e.g., `ram mut $x: u8 = 10`).
@@ -337,6 +332,7 @@ The parser (`parser.rs`) outputs an AST consisting of top-level declarations (`A
 * `Switch { expr: Expr, cases: Vec<(Expr, Vec<Stmt>)>, default: Option<Vec<Stmt>> }`: Comparative jump table matching case expressions.
 * `Return { val: Option<Expr> }`: Return statement.
 * `ExprStmt { expr: Expr }`: Expression executed solely for side effects (e.g. a subroutine call).
+* `Line(usize)`: Source line of the statement that follows (diagnostics only; emits nothing).
 
 ### Expressions (`Expr`)
 * `Literal(i32)`: Integer literal.
@@ -363,5 +359,6 @@ These gotchas are extracted directly from the compiler's source:
 4. **Hardware Register Overlap Conflict:** When allocating hardware constants (e.g. `const %PORTB: u16 = 0x25`), their addresses are checked against the compiler's static SRAM variable space (`sram_start` to `sram_free_ptr`). Overlapping them causes a `Memory Error: Hardware conflict`.
 5. **Call Stack Headroom Guard:** The compiler requires at least 32 bytes of SRAM headroom for the call stack (`const MIN_STACK_BYTES: u32 = 32`). If static SRAM variables (`ram mut/imut` or global variables) consume too much memory, leaving less than 32 bytes of headroom, a `Memory Error: static SRAM data leaves under 32 B for the call stack` is thrown.
 6. **Identical Code Folding (ICF):** Reachable functions with byte-identical compile streams are folded into a single function. If you rely on function pointers having distinct addresses, be aware that identical functions share the same entry address.
-7. **Pointer Arithmetic Is Byte-Scaled (not element-scaled):** `ptr + n` advances `n` **bytes**, regardless of the pointee type — the pointer type is erased and the add is plain integer arithmetic (`join_ty` in `build_ast.rs` collapses `ptr + int` to `u16 + u16`). This differs from C and from ik8b's own **array indexing**, where `arr[i]` *does* multiply `i` by the element size (`array_elem_addr`). So to walk a `ptr ram u16` word by word you must write `*($p + ($k * 2))`, not `*($p + $k)` — the latter reads overlapping 16-bit words that slide 1 byte per step, duplicating every byte after the first. The dereference width still follows the pointee type (a `u16` pointer always loads 2 bytes), so the bug is silent: it corrupts data, not types. (This caused a flash byte-doubling bug in the SPM page-write loop of `std/bootloader.ik`.)
-```
+7. **Pointer arithmetic is element-scaled.** `ptr + n` advances `n` **elements** of the pointee type: on a `ptr ram u16`, `$p + 1` is two bytes further. This matches array indexing (`$a[i]`). (Releases before the new backend scaled pointer arithmetic in bytes; code written for them, e.g. `*($p + ($k * 2))` to walk `u16` words, now skips every other element.)
+8. **`@burn` form follows the source operand.** A literal is a cycle count; anything else is an iteration count of a 4-cycle loop, even when it folds to a constant (§7).
+9. **Optimization removes effect-free loops.** A `loop *` whose body has no observable effect (no store to a file-scope variable, hardware register, EEPROM or call with effects) becomes a self-jump (`rjmp .`); with interrupts disabled the simulator treats that as a halt.
