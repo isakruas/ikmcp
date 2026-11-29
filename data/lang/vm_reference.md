@@ -37,13 +37,17 @@ simulating with the wrong core mis-decodes correct code. Each device preset in
 * **GP registers:** 32 × 8-bit, `R0`–`R31` (`vm.r[0..32]`). The X/Y/Z pointer
   pairs are `R26:R27` (X), `R28:R29` (Y), `R30:R31` (Z).
 * **PC:** byte address into flash, held as `u32`; instructions are 16-bit words
-  so the PC is always even.
+  so the PC is always even. On parts with more than 128 KB of flash the PC is
+  22 bits wide and `CALL`/`RCALL`/`ICALL`/`EICALL` push (and `RET`/`RETI` pop)
+  3-byte return addresses; other parts use 2 bytes.
 * **SP:** 16-bit, initialised to the top of SRAM (`ram_end`). Push
   post-decrements; pop pre-increments.
 * **SREG:** 8 flag bits (`vm.sreg`).
 * **Extended addressing registers:** `RAMPX`, `RAMPY`, `RAMPZ`, `RAMPD`, `EIND`
-  (`vm.rampx/rampy/rampz/rampd/eind`). `RAMPZ` extends `ELPM`;
-  `EIND` extends `EICALL`/`EIJMP`.
+  (`vm.rampx/rampy/rampz/rampd/eind`). `RAMPZ` extends `ELPM`; `EIND` extends
+  `EICALL`/`EIJMP`; `RAMPX`/`RAMPY`/`RAMPZ`/`RAMPD` extend the data-space
+  accesses that use them on parts with more than 64 KB of data space.
+* **Erased memories:** flash and EEPROM read `0xFF` where nothing was loaded.
 
 ---
 
@@ -151,7 +155,9 @@ pinouts), via `hw.rs` (`TimerHw`, `PeriphIrqs`, `ExtIrq`, `PcIntGroup`,
 
 Every source is gated by its enable bit **and** the global I flag, exactly as on
 the part. `SEI`/`CLI`/`RETI` manage the I flag; delivery is **priority-dispatched
-lowest-vector-first**. A self-loop (`RJMP .-2`) with interrupts enabled is
+lowest-vector-first**. As on silicon, after `SEI` (when I was clear) and after
+`RETI` one more instruction executes before a pending interrupt is served. A
+self-loop (`RJMP .-2`) with interrupts enabled is
 treated as an idle wait, not a halt.
 
 **Manual injection (pending-vector queue):** `--irq <V>`, `--irq-at <V:STEP>`,
@@ -180,9 +186,7 @@ per-core timing, so an image compiled for a given part is timed as on that part.
 2. **Interrupts not yet auto-raised:** INT2–7, UART UDRE / TX-complete, timer
    input-capture, analog-comparator, EE-ready / SPM-ready, watchdog. Use the
    `--irq*` queue for these.
-3. **`LDS`/`STS` use a 16-bit address.** `RAMPD` is not applied, so extended
-   direct addressing only matters on devices with more than 64 KB of data space.
-4. **`SLEEP`, `WDR`, `BREAK`** advance the PC but have no architectural side
+3. **`SLEEP`, `WDR`, `BREAK`** advance the PC but have no architectural side
    effects. `DES` is fully implemented.
 
 ---
@@ -203,6 +207,9 @@ ik8bvm <file.hex> [opts]  # shorthand for `run`
 | `--limit <N>`, `-n <N>` | Stop after N instructions (default: run to halt). |
 | `--dump`, `-d` | Dump the register file and SREG at exit. |
 | `--peek <ADDR>` / `--peek-len <N>` | Read N data-space bytes at ADDR at exit. |
+| `--eeprom <file.eep>` | Preload the EEPROM from an Intel HEX image. |
+| `--write-trace` | Print every SRAM write (address, value, PC) as it happens. |
+| `--state-trace` | Print the architectural state after every instruction. |
 | `--irq <V>` | Queue interrupt vector index V (repeatable; 1..255). |
 | `--irq-at <V:STEP>` | Queue V when the executed-instruction count reaches STEP. |
 | `--irq-every <V:N>` | Queue V every N executed instructions. |

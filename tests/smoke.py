@@ -96,7 +96,8 @@ def main() -> int:
         low = txt.lower()
         check("ik_overview", not err and "sigil" in low)
         check("ik_overview lists gotchas", "no shift" in low and "wraps" in low
-              and "break" in low and "no top-level variables" in low)
+              and "break" in low and "file-scope variables" in low
+              and "element-scaled" in low)
         err, txt = c.tool("ik_vm_reference", {})
         check("ik_vm_reference", not err and len(txt) > 500)
         err, txt = c.tool("ik_compiler_reference", {})
@@ -105,6 +106,22 @@ def main() -> int:
         check("ik_stdlib_module gpio", not err and json.loads(txt).get("functions"))
         err, txt = c.tool("ik_compile", {"source": "target atmega328p\nimport std/gpio\n@main { @toggle_b(5) }\n"})
         check("ik_compile std/gpio", not err and json.loads(txt)["ok"])
+        eep_src = ("target atmega328p\n@cfg() -> u8 {\n    eeprom mut $c: u8 = 0x5A\n    return $c\n}\n"
+                   "@main {\n    @cfg() -> $r\n}\n").replace("-> $r", "-> %GPIOR0")
+        eep_src = eep_src.replace("target atmega328p\n", "target atmega328p\nconst %GPIOR0: u8 = 0x003E\n")
+        err, txt = c.tool("ik_compile", {"source": eep_src, "opt_level": 0})
+        d = json.loads(txt)
+        check("ik_compile -O0 writes the EEPROM image", not err and d["ok"]
+              and (d.get("eeprom_artifact") or "").startswith(":010000005A"), str(d.get("eeprom_artifact")))
+        err, txt = c.tool("ik_compile", {"source": eep_src, "emit": "asm"})
+        d = json.loads(txt)
+        check("ik_compile emit=asm", not err and d["ok"] and "@main:" in d["artifact"])
+        err, txt = c.tool("ik_compile", {"source": eep_src, "opt_level": 7})
+        check("ik_compile rejects opt_level 7", err)
+        err, txt = c.tool("ik_simulate", {"source": eep_src, "peek": ["0x3E"]})
+        d = json.loads(txt)
+        check("ik_simulate loads the EEPROM image", not err and "MEM[0x003E] = 0x5A" in d["stdout"]
+              and d["summary"]["cycles"], d.get("stdout", "")[-300:])
         err, txt = c.tool("ik_check", {"source": "target atmega328p\n@main { 0x1 -> %NOPE }\n"})
         d = json.loads(txt)
         check("ik_check rejects bad register", not err and not d["ok"] and d["diagnostics"])

@@ -81,9 +81,9 @@ The server speaks MCP over stdio; a host spawns it as a subprocess. See
 | `ik_examples` | List / fetch bundled ik example programs. |
 | `ik_search` | Full-text search across language docs, std sources, examples. |
 | `ik_devices` / `ik_device_info` | Supported AVR targets (350) with memory specs. |
-| `ik_compile` | **Compile** ik source with `ik8b`; HEX/IR + diagnostics. |
+| `ik_compile` | **Compile** ik source with `ik8b` at `-O0`..`-O3`; HEX (+ `.eep` EEPROM image), SSA IR or AVR assembly + diagnostics. |
 | `ik_check` | Fast compile-only check: `ok` + diagnostics (tight loop). |
-| `ik_simulate` | **Run** on `ik8bvm`; register/SP/SREG dump, memory peeks, trace, IRQ injection. |
+| `ik_simulate` | **Run** on `ik8bvm`; register/SP/SREG dump, memory peeks, run summary (cycles, lowest SP), trace, IRQ injection, EEPROM image and data presets. |
 | `ik_status` | Resolved toolchain root + binary paths. |
 
 ### IDE (`ide_*`)

@@ -58,6 +58,15 @@ fn tempfile_dir(work_dir: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// `-O<n>` flag for an optimization level, validated to 0..=3.
+fn opt_flag(level: Option<u64>) -> Result<Option<String>, String> {
+    match level {
+        None => Ok(None),
+        Some(l) if l <= 3 => Ok(Some(format!("-O{}", l))),
+        Some(l) => Err(format!("opt_level must be 0..3, got {}", l)),
+    }
+}
+
 pub fn compile_source(
     paths: &Paths,
     source: Option<&str>,
@@ -65,7 +74,12 @@ pub fn compile_source(
     target: Option<&str>,
     emit: &str,
     report: bool,
+    opt_level: Option<u64>,
 ) -> Result<serde_json::Value, String> {
+    if !matches!(emit, "hex" | "ir" | "asm") {
+        return Err(format!("emit must be 'hex', 'ir' or 'asm', got '{}'", emit));
+    }
+    let opt = opt_flag(opt_level)?;
     let ik8b_bin = paths.ik8b_bin.as_ref().ok_or("ik8b binary not found")?;
     let work_dir = paths.ik8b_root.as_ref().cloned().unwrap_or_else(std::env::temp_dir);
     
@@ -99,8 +113,9 @@ pub fn compile_source(
         return Err("either `source` or `path` is required".to_string());
     };
     
-    let out_file_path = src_file_path.with_extension(if emit == "hex" { "hex" } else { "ir" });
-    
+    let out_file_path = src_file_path.with_extension("hex");
+    let eep_file_path = src_file_path.with_extension("eep");
+
     let mut args = vec![
         "build".to_string(),
         src_file_path.to_string_lossy().into_owned(),
@@ -112,7 +127,10 @@ pub fn compile_source(
     if report {
         args.push("--report".to_string());
     }
-    
+    if let Some(o) = opt {
+        args.push(o);
+    }
+
     let output = Command::new(ik8b_bin)
         .args(&args)
         .current_dir(&work_dir)
@@ -122,10 +140,20 @@ pub fn compile_source(
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     
-    let artifact = if out_file_path.is_file() {
+    // `--emit ir` / `--emit asm` print the artifact to stdout; only `hex`
+    // writes a file (plus the `.eep` EEPROM image when the program has
+    // initialized `eeprom` variables).
+    let artifact = if emit != "hex" {
+        if output.status.success() { stdout.clone() } else { String::new() }
+    } else if out_file_path.is_file() {
         std::fs::read_to_string(&out_file_path).unwrap_or_default()
     } else {
         String::new()
+    };
+    let eeprom_artifact = if emit == "hex" && eep_file_path.is_file() {
+        std::fs::read_to_string(&eep_file_path).ok()
+    } else {
+        None
     };
     
     let diagnostics = extract_diagnostics(&stdout, &stderr);
@@ -143,12 +171,13 @@ pub fn compile_source(
         "stdout": truncate_str(&stdout, 60000),
         "stderr": truncate_str(&stderr, 60000),
         "artifact": truncate_str(&artifact, 60000),
+        "eeprom_artifact": eeprom_artifact,
         "diagnostics": diagnostics,
     }))
 }
 
 pub fn check_source(paths: &Paths, source: Option<&str>, path: Option<&str>) -> Result<serde_json::Value, String> {
-    let r = compile_source(paths, source, path, None, "hex", false)?;
+    let r = compile_source(paths, source, path, None, "hex", false, None)?;
     Ok(serde_json::json!({
         "ok": r["ok"],
         "returncode": r["returncode"],
@@ -158,6 +187,45 @@ pub fn check_source(paths: &Paths, source: Option<&str>, path: Option<&str>) -> 
     }))
 }
 
+/// Options of one simulator run (`ik_simulate`).
+#[derive(Default)]
+pub struct SimOptions {
+    pub trace: bool,
+    pub dump: bool,
+    pub limit: Option<u64>,
+    /// Data addresses to print at exit (each `--peek`).
+    pub peek: Vec<String>,
+    pub peek_len: Option<u64>,
+    /// `ADDR=VAL` data bytes preset before running (hex-image mode only).
+    pub poke: Vec<String>,
+    /// EEPROM image (`.eep`) to load before running (hex-image mode only).
+    pub eeprom_path: Option<String>,
+    /// Optimization level for source mode.
+    pub opt_level: Option<u64>,
+    pub irq: Vec<u64>,
+    pub irq_at: Vec<String>,
+    pub irq_every: Vec<String>,
+}
+
+/// The machine-readable summary lines of a run: instructions, cycles, the
+/// lowest stack pointer (`MinSP`, hex-image mode) and R16.
+fn run_summary(stdout: &str) -> serde_json::Value {
+    let grab = |re: &str| Regex::new(re).unwrap().captures(stdout).map(|c| c[1].to_string());
+    let num = |s: Option<String>| s.and_then(|v| v.parse::<u64>().ok());
+    let hex = |s: Option<String>| s.and_then(|v| u64::from_str_radix(&v, 16).ok());
+    let instructions = num(grab(r"(?m)^Instructions = (\d+)"))
+        .or_else(|| num(grab(r"\((\d+) instructions executed\)")));
+    let cycles = num(grab(r"(?m)^Cycles = (\d+)"))
+        .or_else(|| num(grab(r"completed after (\d+) cycles")));
+    serde_json::json!({
+        "instructions": instructions,
+        "cycles": cycles,
+        "min_sp": hex(grab(r"(?m)^MinSP = 0x([0-9A-Fa-f]+)")),
+        "r16": hex(grab(r"(?m)^R16 = 0x([0-9A-Fa-f]+)")),
+        "did_not_halt": stdout.contains("SIMULATION DID NOT HALT"),
+    })
+}
+
 pub fn simulate(
     paths: &Paths,
     source: Option<&str>,
@@ -165,18 +233,13 @@ pub fn simulate(
     hex_path: Option<&str>,
     target: Option<&str>,
     mcu: Option<&str>,
-    trace: bool,
-    dump: bool,
-    limit: Option<u64>,
-    peek: Option<&str>,
-    peek_len: Option<u64>,
-    irq: Option<Vec<u64>>,
-    irq_at: Option<Vec<String>>,
-    irq_every: Option<Vec<String>>,
+    opts: SimOptions,
 ) -> Result<serde_json::Value, String> {
     let ik8b_bin = paths.ik8b_bin.as_ref().ok_or("ik8b binary not found")?;
     let work_dir = paths.ik8b_root.as_ref().cloned().unwrap_or_else(std::env::temp_dir);
-    
+    let SimOptions { trace, dump, limit, peek, peek_len, poke, eeprom_path, opt_level, irq, irq_at, irq_every } = opts;
+    let opt = opt_flag(opt_level)?;
+
     let mut sim_opts = Vec::new();
     if trace {
         sim_opts.push("--trace".to_string());
@@ -188,7 +251,7 @@ pub fn simulate(
         sim_opts.push("--limit".to_string());
         sim_opts.push(l.to_string());
     }
-    if let Some(p) = peek {
+    for p in &peek {
         sim_opts.push("--peek".to_string());
         sim_opts.push(p.to_string());
     }
@@ -196,23 +259,17 @@ pub fn simulate(
         sim_opts.push("--peek-len".to_string());
         sim_opts.push(pl.to_string());
     }
-    if let Some(ref irqs) = irq {
-        for v in irqs {
-            sim_opts.push("--irq".to_string());
-            sim_opts.push(v.to_string());
-        }
+    for v in &irq {
+        sim_opts.push("--irq".to_string());
+        sim_opts.push(v.to_string());
     }
-    if let Some(ref irq_ats) = irq_at {
-        for v in irq_ats {
-            sim_opts.push("--irq-at".to_string());
-            sim_opts.push(v.clone());
-        }
+    for v in &irq_at {
+        sim_opts.push("--irq-at".to_string());
+        sim_opts.push(v.clone());
     }
-    if let Some(ref irq_everys) = irq_every {
-        for v in irq_everys {
-            sim_opts.push("--irq-every".to_string());
-            sim_opts.push(v.clone());
-        }
+    for v in &irq_every {
+        sim_opts.push("--irq-every".to_string());
+        sim_opts.push(v.clone());
     }
     
     if let Some(hp) = hex_path {
@@ -232,6 +289,21 @@ pub fn simulate(
             mcu_val.to_string(),
         ];
         args.extend(sim_opts);
+        for p in &poke {
+            args.push("--poke".to_string());
+            args.push(p.clone());
+        }
+        if let Some(e) = &eeprom_path {
+            let mut e_buf = PathBuf::from(e);
+            if !e_buf.is_absolute() {
+                e_buf = work_dir.join(e_buf);
+            }
+            if !e_buf.is_file() {
+                return Err(format!("EEPROM image not found: {}", e));
+            }
+            args.push("--eeprom".to_string());
+            args.push(e_buf.to_string_lossy().into_owned());
+        }
         
         let output = Command::new(ik8b_bin)
             .args(&args)
@@ -247,6 +319,7 @@ pub fn simulate(
             "returncode": output.status.code().unwrap_or(-1),
             "mode": "sim",
             "halted_illegal_opcode": output.status.code() == Some(2),
+            "summary": run_summary(&stdout),
             "stdout": truncate_str(&stdout, 60000),
             "stderr": truncate_str(&stderr, 60000),
             "diagnostics": extract_diagnostics(&stdout, &stderr),
@@ -283,10 +356,16 @@ pub fn simulate(
         return Err("either `source` or `path` is required".to_string());
     };
     
+    if !poke.is_empty() || eeprom_path.is_some() {
+        return Err("`poke` and `eeprom_path` apply to a `hex_path` run; a source run loads the program's own EEPROM image".to_string());
+    }
     let mut args = vec![
         "run".to_string(),
         src_file_path.to_string_lossy().into_owned(),
     ];
+    if let Some(o) = opt {
+        args.push(o);
+    }
     args.extend(sim_opts);
     
     let output = Command::new(ik8b_bin)
@@ -309,6 +388,7 @@ pub fn simulate(
         "returncode": output.status.code().unwrap_or(-1),
         "mode": "run",
         "halted_illegal_opcode": output.status.code() == Some(2),
+        "summary": run_summary(&stdout),
         "stdout": truncate_str(&stdout, 60000),
         "stderr": truncate_str(&stderr, 60000),
         "diagnostics": extract_diagnostics(&stdout, &stderr),
